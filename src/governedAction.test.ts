@@ -732,3 +732,131 @@ describe("engine: admitGovernedOperation / establishGovernedEffect (CROSS-064 G4
     assert.equal((await establishGovernedEffect(req)).verdict, "not_established", "an unknown verdict is never success");
   });
 });
+
+
+/**
+ * Synthetic Salesforce-shaped adapter acceptance using the existing REAL
+ * engine and governed execution boundary, not a second permit implementation.
+ * The runtime and target below are in-memory test doubles. No Salesforce API,
+ * OpenShell supervisor, genuine approvals, or production route is exercised.
+ */
+describe("synthetic payment-terms change through the governed execution boundary", () => {
+  const spec: GovernedActionSpec = {
+    tool: "salesforce.account.update_payment_terms",
+    system: "salesforce",
+    target_id: "salesforce:synthetic-org:account:001-demo",
+    environment: "staging",
+    arguments: { base_state: "Net 30", payment_terms: "Net 90", policy_revision: 7 },
+  };
+
+  function processor() {
+    let current = "Net 30";
+    let writes = 0;
+    let hideEffect = false;
+    const adapter: ExecutionAdapter = {
+      system: "salesforce",
+      async readState() { return { digest: current }; },
+      authorizedBaseState(s) { return String(s.arguments.base_state); },
+      async execute(s) {
+        // This simulates a conditional target update, not Salesforce's API.
+        assert.equal(current, s.arguments.base_state);
+        current = String(s.arguments.payment_terms);
+        writes++;
+        return { synthetic_receipt_id: "synthetic-" + writes };
+      },
+      async observeEffect(s) {
+        const observed = hideEffect ? null : current;
+        const expected = String(s.arguments.payment_terms);
+        return { established: observed === expected, expected, observed };
+      },
+    };
+    return {
+      adapter, count: () => writes, state: () => current,
+      drift: () => { current = "Net 60"; },
+      hide: () => { hideEffect = true; },
+    };
+  }
+
+  async function authorized() {
+    rt.policy = "allow"; // scripted test-double response, not human approval
+    const result = await requestAuthorization(spec, "x", { authorize, verify, getMode });
+    assert.equal(result.decision.decision, "allow");
+    const d = result.decision as AllowDecision;
+    assert.ok(d.sealed_binding);
+    return d;
+  }
+
+  function attempt(d: AllowDecision, target: ReturnType<typeof processor>, breaker: CircuitBreaker, action = spec) {
+    return executeGoverned({
+      spec: action, actorId: d.bound_actor_id!, permitToken: d.permit_token,
+      sealedBinding: d.sealed_binding, decision: d, adapter: target.adapter, breaker, verify,
+    });
+  }
+
+  it("a held request creates no permit or target write", async () => {
+    const target = processor();
+    const result = await requestAuthorization(spec, "x", { authorize, verify, getMode });
+    assert.notEqual(result.decision.decision, "allow");
+    assert.equal(rt.permits.size, 0);
+    assert.equal(rt.verifies.length, 0);
+    assert.equal(target.count(), 0);
+    assert.equal(target.state(), "Net 30");
+  });
+
+  it("only the exact verified request mutates the synthetic target and confirms readback", async () => {
+    const d = await authorized();
+    const target = processor();
+    const breaker = new CircuitBreaker();
+    const altered = { ...spec, arguments: { ...spec.arguments, payment_terms: "Net 120" } };
+    const refused = await attempt(d, target, breaker, altered);
+    assert.equal(refused.outcome, "refused_verify");
+    assert.equal(refused.permit.verify_error_code, "PAYLOAD_MISMATCH");
+    assert.equal(target.count(), 0);
+    const executed = await attempt(d, target, breaker);
+    assert.equal(executed.outcome, "executed");
+    assert.equal(executed.action.action_type, "agent.tool.invoke");
+    assert.equal(executed.effect?.established, true);
+    assert.equal(target.state(), "Net 90");
+    assert.equal(target.count(), 1);
+    const { proof_sha256, ...record } = executed;
+    assert.equal(proof_sha256, sha256Hex(canonicalJson(record)));
+  });
+
+  it("target drift stops before verify; revocation stops at verify", async () => {
+    const d = await authorized();
+    const target = processor();
+    const breaker = new CircuitBreaker();
+    target.drift();
+    assert.equal((await attempt(d, target, breaker)).outcome, "refused_target_changed");
+    assert.equal(rt.verifies.length, 0);
+    const fresh = processor();
+    rt.agentActive = false;
+    assert.equal((await attempt(d, fresh, breaker)).outcome, "refused_verify");
+    assert.equal(fresh.count(), 0);
+  });
+
+  it("unknown provider readback does not establish effect and trips the breaker", async () => {
+    const d = await authorized();
+    const target = processor();
+    const breaker = new CircuitBreaker();
+    target.hide();
+    const result = await attempt(d, target, breaker);
+    assert.equal(result.outcome, "effect_not_established");
+    assert.equal(result.effect?.established, false);
+    assert.ok(breaker.check([`agent:${d.bound_actor_id!}`]));
+    assert.equal(target.count(), 1);
+    assert.equal((await attempt(d, processor(), breaker)).outcome, "refused_circuit_open");
+  });
+
+  it("a replay is refused even with an unchanged synthetic target instance", async () => {
+    const d = await authorized();
+    const breaker = new CircuitBreaker();
+    const first = processor();
+    assert.equal((await attempt(d, first, breaker)).outcome, "executed");
+    const second = processor();
+    const replay = await attempt(d, second, breaker);
+    assert.equal(replay.outcome, "refused_verify");
+    assert.equal(replay.permit.verify_error_code, "PERMIT_ALREADY_USED");
+    assert.equal(second.count(), 0);
+  });
+});
