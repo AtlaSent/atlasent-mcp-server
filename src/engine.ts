@@ -272,6 +272,7 @@ function handleHttpError(status: number, body: string): never {
 async function post<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${resolveBase(path)}${path}`, {
     method: "POST",
+    redirect: "error",
     headers: buildHeaders(),
     body: JSON.stringify(body),
     signal: makeAbortSignal(REQUEST_TIMEOUT_MS),
@@ -286,6 +287,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 async function patch<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${resolveBase(path)}${path}`, {
     method: "PATCH",
+    redirect: "error",
     headers: buildHeaders(),
     body: JSON.stringify(body),
     signal: makeAbortSignal(REQUEST_TIMEOUT_MS),
@@ -308,6 +310,7 @@ async function get<T>(path: string, params?: Record<string, string | undefined>)
   }
   const res = await fetch(url, {
     method: "GET",
+    redirect: "error",
     headers: buildHeaders(),
     signal: makeAbortSignal(REQUEST_TIMEOUT_MS),
   });
@@ -609,6 +612,7 @@ export async function attachSourceProvenance(
   try {
     res = await fetch(`${resolveBase("/v1-source-provenance-seal")}/v1-source-provenance-seal`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: JSON.stringify(sealBody),
       signal: makeAbortSignal(REQUEST_TIMEOUT_MS),
@@ -782,6 +786,7 @@ export async function createChangeBriefForPlan(
   };
   const res = await fetch(`${baseUrl()}/v1-change-brief`, {
     method: "POST",
+    redirect: "error",
     headers: buildHeaders(),
     body: JSON.stringify(body),
     signal: makeAbortSignal(REQUEST_TIMEOUT_MS),
@@ -1628,6 +1633,7 @@ export async function mintAgentActorIdentity(
   try {
     res = await fetch(`${baseUrl()}/v1-agent-actor-identity`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: JSON.stringify({ action_type, environment }),
       signal: makeAbortSignal(REQUEST_TIMEOUT_MS),
@@ -2434,6 +2440,7 @@ export async function recordCircuitTrip(report: CircuitTripReport): Promise<Circ
   try {
     res = await fetch(`${baseUrl()}/v1-agent-circuit-trips`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: JSON.stringify({
         condition: report.condition,
@@ -2489,6 +2496,7 @@ export async function admitGovernedOperation(
   try {
     res = await fetch(`${baseUrl()}/v1-consequential-operations/consume-and-admit`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: JSON.stringify({
         permit_token: permitToken,
@@ -2544,6 +2552,7 @@ export async function establishGovernedEffect(req: {
   try {
     res = await fetch(`${baseUrl()}/v1-consequential-operations/establish-effect`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: JSON.stringify(req),
       signal: makeAbortSignal(REQUEST_TIMEOUT_MS),

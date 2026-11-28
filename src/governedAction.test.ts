@@ -38,7 +38,7 @@ import {
   type ExecutionAdapter,
   type GovernedActionSpec,
 } from "./governedAction.js";
-import { githubFileChangeSpec } from "./githubFileAdapter.js";
+import { githubFileAdapter, githubFileChangeSpec } from "./githubFileAdapter.js";
 import type { AllowDecision } from "./decision.js";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -731,4 +731,20 @@ describe("engine: admitGovernedOperation / establishGovernedEffect (CROSS-064 G4
     respond(200, { effect_establishment: { verdict: "maybe" } });
     assert.equal((await establishGovernedEffect(req)).verdict, "not_established", "an unknown verdict is never success");
   });
+});
+
+
+it("GitHub credentialed reads and writes reject redirects", async () => {
+  const target = { owner: OWNER, repo: REPO, branch: BRANCH, path: PATH };
+  const modes: Array<RequestRedirect | undefined> = [];
+  const adapter = githubFileAdapter(target, "new content", {
+    token: "synthetic-test-token",
+    fetchImpl: async (_url, init) => {
+      modes.push(init?.redirect);
+      throw new TypeError("redirect rejected");
+    },
+  });
+  await assert.rejects(() => adapter.readBlob(), /redirect rejected/);
+  await assert.rejects(() => adapter.execute(githubFileChangeSpec({ ...target, content: "new content", message: "test" }, "absent", "sandbox")), /redirect rejected/);
+  assert.deepEqual(modes, ["error", "error"]);
 });
