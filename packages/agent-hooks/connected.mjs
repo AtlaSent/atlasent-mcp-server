@@ -196,6 +196,7 @@ function client(creds, fetchImpl, deadline) {
     if (timeout <= 0) throw Error('ran out of time');
     const res = await fetchImpl(url, {
       method,
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${creds.apiKey}`, 'User-Agent': '@atlasent/agent-hooks' },
       ...(body !== undefined && { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeout),
