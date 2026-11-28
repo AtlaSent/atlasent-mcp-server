@@ -1,6 +1,6 @@
 # @atlasent/mcp-server
 
-MCP server that enforces authorize-before-execute for any MCP-compatible AI agent.
+MCP server and companion gate for integrating authorize-before-execute with MCP-compatible AI agents. Enforcement depends on the configured execution path.
 
 It is the developer entry point to AtlaSent **AI Action Protection**, which Enterprise teams adopt through a [design partner program](https://www.atlasent.io/ai-actions?utm_source=mcp&utm_medium=readme).
 
@@ -73,6 +73,12 @@ Action proposed
 ```
 
 **Evaluation is not execution. A positive Decision is not the Gate. Permit Verification happens before the protected side effect.**
+
+## From discovery to organizational protection
+
+Use the [free toolkit](https://www.atlasent.io/free-tools?utm_source=mcp&utm_medium=readme) to explore the action and approval surfaces before connecting an agent. Start with a harmless local demonstration, then [create an organization workspace](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme) to configure the remote authorization path.
+
+Tool discovery does not inspect actual credential privileges or enforce a call. Local demo mode is not organizational authority. In remote mode, the protected effect must be reachable only through the verified gate; direct calls or alternate credentials must not bypass it. Confirm the configured path in a test environment before production use.
 
 ## Quickstart: 60 seconds, no account
 
