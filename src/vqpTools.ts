@@ -102,6 +102,7 @@ async function postSupabase<T>(path: string, body: unknown): Promise<T> {
   try {
     const res = await fetch(`${base}${path}`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
@@ -155,6 +156,7 @@ async function getApi<T>(
   try {
     const res = await fetch(url, {
       method: "GET",
+      redirect: "error",
       headers: apiHeaders(),
       signal: controller.signal,
     });
