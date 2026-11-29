@@ -60,6 +60,21 @@ test('an MCP email send asks when attended and is refused when nobody is watchin
   assert.equal(run(send({ tool_name: 'mcp__Gmail__create_draft' })).out, null);
 });
 
+test('a privilege change through a database MCP tool is refused when nobody is watching; a read passes', () => {
+  // What a session holding a production database connector could be talked into by a
+  // planted instruction: widen its own key's scopes. Nothing is dropped or deleted.
+  const sql = (query, extra = {}) => ({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: tmpdir(), permission_mode: 'default',
+    tool_name: 'mcp__Supabase__execute_sql', tool_input: { project_id: 'prod-ref', query }, ...extra });
+  const escalate = "update api_keys set scopes = array['admin:manage'] where key_prefix = 'ask_live_abc'";
+  const attended = run(sql(escalate));
+  assert.equal(decision(attended.out), 'ask');
+  assert.match(attended.out.hookSpecificOutput.permissionDecisionReason, /mcp\.db-write/);
+  const unattended = run(sql(escalate, { permission_mode: 'bypassPermissions' }));
+  assert.equal(decision(unattended.out), 'deny');
+  assert.match(readFileSync(join(unattended.home, 'agent-hooks-activity.jsonl'), 'utf8'), /"rule":"mcp\.db-write"/);
+  assert.equal(run(sql('select count(*) from api_keys')).out, null);
+});
+
 test('unreadable input fails closed', () => {
   assert.equal(decision(run(null, { raw: 'not json' }).out), 'deny');
   assert.equal(decision(run({ tool_name: 'Bash', tool_input: {} }).out), 'deny');

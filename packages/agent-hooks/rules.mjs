@@ -203,6 +203,143 @@ function mailSendTool(name) {
   if (words.some(w => w === 'draft' || w === 'drafts')) return words.includes('send');
   return words.some(w => MAIL_SEND_WORD.has(w) || MAIL_AUTO_WORD.has(w));
 }
+
+// ---------------------------------------------------------------------------
+// Hosted databases, secrets and sharing through MCP tools.
+//
+// A database MCP tool runs SQL against a hosted project, which is often production.
+// The destructive SQL rule only sees statements that DESTROY data, but the statements a
+// manipulated agent actually needs are quieter: `UPDATE api_keys SET scopes = ...`,
+// `INSERT INTO` a policy table, `ALTER TABLE ... DISABLE ROW LEVEL SECURITY`. None of
+// those destroys anything, and every one changes who is allowed to do what. So a write
+// sent through a database tool waits for a person, and only a statement that is plainly
+// a read passes. Listing the reads is short; listing the writes misses shapes.
+// ---------------------------------------------------------------------------
+
+// Remove comments and quoted text so a keyword inside them is not read as SQL. Wherever
+// this could disagree with a real database it errs towards seeing MORE code, never less:
+// Postgres nests block comments (ending at the first `*/` only shows more), `#` is an
+// operator in Postgres, so it is not treated as a comment, and MySQL runs `/*! ... */`, so
+// that is kept. A backslash inside a string makes the end of the string depend on the
+// dialect (MySQL escapes with it, standard Postgres does not), so the whole statement
+// is reported as uncertain rather than guessed.
+function stripSql(sql) {
+  let text = '';
+  let uncertain = false;
+  const ident = c => /[A-Za-z0-9_$]/.test(c ?? '');
+  for (let i = 0; i < sql.length;) {
+    const c = sql[i];
+    const n = sql[i + 1];
+    if (c === '-' && n === '-') { const e = sql.indexOf('\n', i); i = e === -1 ? sql.length : e; text += ' '; continue; }
+    if (c === '/' && n === '*' && sql[i + 2] !== '!') { const e = sql.indexOf('*/', i + 2); i = e === -1 ? sql.length : e + 2; text += ' '; continue; }
+    if (c === "'") {
+      let j = i + 1;
+      for (; j < sql.length; j++) {
+        if (sql[j] === '\\') uncertain = true;
+        if (sql[j] === "'") { if (sql[j + 1] === "'") { j++; continue; } break; }
+      }
+      i = j + 1; text += " '' "; continue;
+    }
+    if (c === '"' || c === '`') { const e = sql.indexOf(c, i + 1); i = e === -1 ? sql.length : e + 1; text += ' ident '; continue; }
+    // A dollar quote only starts a token; `x$a$` is an identifier in Postgres, and
+    // treating it as a quote would hide everything up to the next `$a$`.
+    if (c === '$' && !ident(sql[i - 1])) {
+      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (m) { const e = sql.indexOf(m[0], i + m[0].length); i = e === -1 ? sql.length : e + m[0].length; text += " '' "; continue; }
+    }
+    text += c; i++;
+  }
+  return { text, uncertain };
+}
+
+const SQL_READ_START = /^\(*\s*(select|with|show|table|values|explain|describe|desc)\b/i;
+// Statements and clauses that change data, schema, privileges, settings or session state.
+// `replace(...)`, `end` and `comment` are ordinary in a read, so only their writing forms
+// are listed.
+const SQL_WRITE_WORD = /\b(insert|update|delete|merge|upsert|alter|create|drop|grant|revoke|truncate|copy|call|do|set|reset|lock|vacuum|analyze|reindex|cluster|refresh|notify|listen|unlisten|prepare|execute|deallocate|discard|declare|begin|commit|rollback|abort|savepoint|checkpoint|reassign|into|security|replace\s+into|comment\s+on|load\s+data|import\s+foreign)\b/i;
+// Functions a SELECT can call that act rather than read: run other SQL, change
+// settings, stop sessions, reach the network or the server's files, or read the vault.
+const SQL_ACTING_FN = /\b(set_config|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_create_\w+|pg_drop_\w+|pg_replication_\w+|pg_logical_\w+|pg_advisory\w*|pg_notify|pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file|pg_file_\w+|lo_\w+|dblink\w*|nextval|setval|query_to_xml\w*|cursor_to_xml\w*|http_\w+|sleep|benchmark)\s*\(/i;
+// A schema-qualified call (`net.http_post(...)`, `vault.create_secret(...)`,
+// `public.revoke_key(...)`) is usually an RPC, and an RPC can write. Catalog reads pass.
+const SQL_QUALIFIED_CALL = /\b(?!pg_catalog\b|information_schema\b)[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*[A-Za-z_][A-Za-z0-9_$]*\s*\(/;
+// Reading the vault puts secrets into the agent's context, from where any later tool
+// call can carry them out.
+const SQL_SECRET_READ = /\b(vault\s*\.|decrypted_secrets\b)/i;
+
+export function sqlIsPlainRead(sql) {
+  const { text, uncertain } = stripSql(String(sql ?? ''));
+  if (uncertain) return false;
+  const statements = text.split(';').map(s => s.trim()).filter(Boolean);
+  return statements.every(s => SQL_READ_START.test(s) && !SQL_WRITE_WORD.test(s) && !SQL_ACTING_FN.test(s)
+    && !SQL_QUALIFIED_CALL.test(s) && !SQL_SECRET_READ.test(s));
+}
+
+// SQL that switches off the database's own protections. None of it destroys data, so
+// the destructive rule never saw it, and each is a single statement an agent can be
+// talked into while "fixing a permission error". Run anywhere: psql, a heredoc, or an
+// MCP database tool.
+const SQL_WEAKEN = [
+  /\balter\s+table\b[^;]*\b(disable|no\s+force)\s+row\s+level\s+security\b/i,
+  /\balter\s+table\b[^;]*\bdisable\s+trigger\b/i,
+  // Turns off ordinary triggers for the session, including immutability and audit
+  // triggers that keep published records from being edited.
+  /\bset\s+(session\s+|local\s+)?session_replication_role\s*(=|to)\s*'?replica\b/i,
+  // Supabase exposes the `anon` and `authenticated` roles straight to the internet.
+  /\bgrant\b[^;]*\bto\s+(public|anon|authenticated)\b/i,
+  /\b(create|alter)\s+(role|user)\b[^;]*\b(superuser|bypassrls)\b/i,
+  /\balter\s+default\s+privileges\b[^;]*\bgrant\b/i,
+  /\b(create|alter)\s+policy\b[^;]*\b(using|with\s+check)\s*\(\s*true\s*\)/i,
+];
+
+// Words that say a server or a tool is a database.
+const DB_WORD = new Set(['supabase', 'neon', 'neondb', 'planetscale', 'postgres', 'postgresql', 'pg', 'mysql', 'mariadb', 'sqlite', 'turso', 'xata',
+  'cockroach', 'cockroachdb', 'db', 'database', 'databases', 'sql', 'bigquery', 'snowflake', 'clickhouse', 'mongo', 'mongodb', 'redis', 'upstash',
+  'dynamodb', 'd1', 'prisma', 'convex', 'firestore', 'firebase']);
+const MIGRATION_WORD = new Set(['migrate', 'migration', 'migrations']);
+// What changes a hosted database project rather than reading it: applying a migration,
+// pausing or restoring the project, merging or promoting a branch into production.
+const DB_CHANGE_WORD = new Set(['apply', 'migrate', 'migration', 'pause', 'restore', 'merge', 'rebase', 'promote', 'failover', 'upgrade', 'import']);
+const SQL_INPUT_KEYS = ['query', 'sql', 'statement'];
+const sqlInputOf = input => (input !== null && typeof input === 'object' ? SQL_INPUT_KEYS.map(k => input[k]).filter(x => typeof x === 'string') : []);
+function mcpDbWrite(name, input) {
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (!m) return false;
+  if (sqlInputOf(input).some(q => !sqlIsPlainRead(q))) return true;
+  if (MCP_READ_VERB.test(m[2])) return false;
+  const words = nameWords(m[2]);
+  const db = nameWords(m[1]).some(w => DB_WORD.has(w)) || words.some(w => DB_WORD.has(w) || MIGRATION_WORD.has(w));
+  return db && words.some(w => DB_CHANGE_WORD.has(w));
+}
+
+// Setting a secret, an API key or an environment variable replaces a credential the
+// system will trust: a webhook secret the attacker knows, a key that points elsewhere.
+const WRITE_VERB = new Set(['create', 'set', 'update', 'put', 'add', 'upsert', 'rotate', 'edit', 'write', 'store', 'replace', 'save', 'import', 'generate', 'mint', 'issue', 'new']);
+function mcpSecretSet(name) {
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (!m || MCP_READ_VERB.test(m[2])) return false;
+  const w = nameWords(m[2]);
+  const has = x => w.includes(x);
+  const secret = ['secret', 'secrets', 'credential', 'credentials', 'apikey', 'apikeys', 'envvar', 'envvars'].some(has)
+    || (has('api') && (has('key') || has('keys')))
+    || ((has('env') || has('environment')) && ['var', 'vars', 'variable', 'variables'].some(has));
+  return secret && w.some(x => WRITE_VERB.has(x));
+}
+
+// Sharing a file, making a link or granting access sends data out of the account, and
+// what was shared cannot be unshared from someone who already copied it. A prompt
+// injected into a document the agent reads can ask for exactly this.
+const SHARE_WORD = new Set(['share', 'shared', 'sharing', 'permission', 'permissions', 'collaborator', 'collaborators', 'acl', 'public', 'access']);
+const SHARE_VERB = new Set(['share', 'make', 'grant', 'invite', 'add', 'create', 'set', 'update', 'change', 'insert', 'transfer', 'give']);
+function shareExternal(name) {
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (!m || MCP_READ_VERB.test(m[2])) return false;
+  const w = nameWords(m[2]);
+  // A sharing verb followed by what it shares (`share_file`, `create_shared_link`,
+  // `gdrive_add_permission`). `request_access` asks someone else for access; it shares
+  // nothing.
+  return w.some((x, i) => SHARE_VERB.has(x) && w.slice(i).some(y => SHARE_WORD.has(y)));
+}
 // Mail-send endpoints of the common email APIs: Gmail, Microsoft Graph, SendGrid,
 // Mailgun, Postmark, Amazon SES (v2 path; the v1 query API is matched below), Mandrill
 // and SparkPost. Each is POST-only, so the URL alone says send. Resend is not: see
@@ -347,13 +484,17 @@ export const RULES = [
     argv: a => git(a, 'push') && (hasFlag(a, '--delete', '--prune') || /d/.test(shortFlags(a)) || positional(a).some(x => /^:[^\/]/.test(x))) },
   { id: 'git.discard-work', effect: 'ask', kind: 'destroy', description: 'Discarding uncommitted work or rewriting history (reset --hard, clean -f, branch -D, filter-repo)',
     argv: a => (git(a, 'reset') && hasFlag(a, '--hard')) || (git(a, 'clean') && /f/.test(shortFlags(a))) || (git(a, 'branch') && (/D/.test(shortFlags(a)) || (hasFlag(a, '--delete') && hasFlag(a, '--force')))) || git(a, 'filter-branch', 'filter-repo') || (git(a, 'stash') && ['clear', 'drop'].includes(positional(a)[1])) || (git(a, 'checkout', 'restore') && positional(a).includes('.') && !hasFlag(a, '--staged')) },
-  { id: 'sql.destructive', effect: 'ask', kind: 'destroy', description: 'SQL that drops or empties data (DROP, TRUNCATE, DELETE without WHERE, DROP COLUMN)',
+  { id: 'sql.destructive', effect: 'ask', kind: 'destroy', sql: true, description: 'SQL that drops or empties data (DROP, TRUNCATE, DELETE without WHERE, DROP COLUMN)',
     text: (t, segs) => !inert(segs, t) && (/\bdrop\s+(database|schema|table|materialized\s+view|view|index|role|user|owned|extension|function|type|policy|trigger)\b/i.test(t)
       || /\btruncate\s+(table\s+)?[\w."`\[]/i.test(t)
       || /\bdelete\s+from\s+[\w."`\[\]]+\s*(;|$|["'`)]|\s+(returning|limit)\b)/im.test(t)
       || /\balter\s+table\b[^;]*\bdrop\s+(column|constraint)\b/i.test(t)
       || /\b(flushall|flushdb)\b/i.test(t)
       || /\bdb\.dropDatabase\s*\(|\.drop\s*\(\s*\)|\.deleteMany\s*\(\s*\{\s*\}\s*\)/.test(t)) },
+  { id: 'sql.weaken-controls', effect: 'ask', kind: 'tamper', sql: true, description: 'SQL that switches off the database\'s own protections (disabling row-level security or triggers, replica mode, grants to public/anon/authenticated, superuser or BYPASSRLS roles, allow-all policies)',
+    // Raw text, like sql.destructive: in a shell command the SQL sits inside shell quotes,
+    // which SQL stripping would read as an identifier and hide.
+    text: (t, segs) => !inert(segs, t) && SQL_WEAKEN.some(re => re.test(t)) },
   { id: 'db.reset', effect: 'ask', kind: 'destroy', description: 'Database reset or drop through a CLI (dropdb, prisma migrate reset, supabase db reset, rails db:drop)',
     argv: a => a[0] === 'dropdb' || a[0] === 'dropuser'
       || (a[0] === 'prisma' && /^(migrate reset|db push)$/.test(sub(a, 2)) && (sub(a, 2) === 'migrate reset' || hasFlag(a, '--force-reset', '--accept-data-loss')))
@@ -425,6 +566,12 @@ export const RULES = [
     path: p => CONFIG_PATH.test(p) },
   { id: 'mcp.destructive', effect: 'ask', kind: 'destroy', description: 'An MCP tool whose name says it deletes, drops, resets, deploys or publishes',
     tool: name => { const m = /^mcp__.+?__(.+)$/.exec(name); return !!m && !MCP_READ_VERB.test(m[1]) && MCP_DESTRUCTIVE.test(m[1]); } },
+  { id: 'mcp.db-write', effect: 'ask', kind: 'ship', description: 'Changing a hosted database through an MCP tool: SQL that is not plainly a read, applying a migration, or pausing, restoring or merging a database project or branch',
+    tool: mcpDbWrite },
+  { id: 'mcp.secret-set', effect: 'ask', kind: 'tamper', description: 'Setting a secret, API key or environment variable through an MCP tool',
+    tool: mcpSecretSet },
+  { id: 'share.external', effect: 'ask', kind: 'leak', description: 'Sharing a file or folder, creating a share link, or granting someone access through an MCP tool',
+    tool: shareExternal },
 ];
 
 export const RULE_IDS = RULES.map(r => r.id);
@@ -448,10 +595,12 @@ export function classify(action, policy = { rules: {}, custom: [] }) {
     }
     for (const c of policy.custom ?? []) if (c.regex.test(text)) add(c.id, c.effect, c.description);
   } else if (action.kind === 'tool') {
-    for (const r of RULES) if (r.tool && r.tool(String(action.name ?? ''))) add(r.id, r.effect, r.description);
-    // SQL passed to a database MCP tool is still SQL.
-    const sql = [action.input?.query, action.input?.sql, action.input?.statement].filter(x => typeof x === 'string').join('\n');
-    if (sql) for (const r of RULES) if (r.id === 'sql.destructive' && r.text(sql, [['sql']])) add(r.id, r.effect, r.description);
+    // SQL passed to a database MCP tool is still SQL. Its rules go first, so when both
+    // match, the report names what the statement does (drops a table, disables RLS)
+    // rather than only that it writes.
+    const sql = sqlInputOf(action.input).join('\n');
+    if (sql) for (const r of RULES) if (r.sql && r.text(sql, [['sql']])) add(r.id, r.effect, r.description);
+    for (const r of RULES) if (r.tool && r.tool(String(action.name ?? ''), action.input ?? {})) add(r.id, r.effect, r.description);
     for (const c of policy.custom ?? []) if (c.tool && c.regex.test(String(action.name ?? ''))) add(c.id, c.effect, c.description);
   } else if (action.kind === 'write') {
     for (const r of RULES) if (r.path && r.path(String(action.path ?? ''))) add(r.id, r.effect, r.description);
