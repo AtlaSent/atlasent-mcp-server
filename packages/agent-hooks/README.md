@@ -56,6 +56,10 @@ instead of a teardown.
 | `git.discard-work` | ask | `git reset --hard`, `git clean -f`, `git branch -D`, `git checkout -- .`, `git filter-repo` |
 | `deploy.release` | ask | `vercel --prod`, `fly deploy`, `railway up`, `terraform apply`, `npm publish`, `gh release create`, `supabase db push`, `wrangler deploy` |
 | `mcp.destructive` | ask | any MCP tool named like `delete_*`, `*_drop`, `reset_*`, `deploy_*`, `publish_*` |
+| `mcp.db-write` | ask | SQL sent through a database MCP tool that is not plainly a read (`UPDATE api_keys SET scopes = …`, `INSERT INTO` a policy table, a CTE that deletes, `SELECT set_config(…)`, `SELECT net.http_post(…)`, a schema-qualified RPC, reading `vault.decrypted_secrets`), applying a migration, or pausing, restoring or merging a database project or branch. `SELECT`, `EXPLAIN`, `SHOW` and catalog reads pass |
+| `sql.weaken-controls` | ask | SQL that switches off the database's own protections, anywhere: `DISABLE ROW LEVEL SECURITY`, `DISABLE TRIGGER`, `session_replication_role = replica`, `GRANT … TO anon`/`authenticated`/`PUBLIC`, `BYPASSRLS` or `SUPERUSER` roles, `CREATE POLICY … USING (true)` |
+| `mcp.secret-set` | ask | an MCP tool that sets a secret, API key or environment variable (`create_edge_function_secret`, `add_environment_variable`, `set_repository_secret`) |
+| `share.external` | ask | an MCP tool that shares a file or folder, creates a share link or grants access (`share_file`, `create_shared_link`, `add_permission`, `add_collaborator`) |
 | `mail.send` | ask | an MCP mail tool that sends, replies or forwards (`mcp__Gmail__send_message`, `send_draft`, `outlook__send_mail`), or turns on auto-forwarding or an auto-reply; `sendmail`, `mail board` or `mail -s … to@x` (any recipient, including a local user or alias), `aws ses send-email`, `curl` to the Gmail, Microsoft Graph, SendGrid, Mailgun, Postmark, Resend (only a plain `curl` read of it passes) or SES send endpoint, `smtplib`/`nodemailer` sends (not `create_draft`, `update_draft`, reading or searching mail) |
 | `guard.self-edit` | ask | the agent editing `.atlasent/hooks.json` or `.claude/settings.json` |
 
@@ -120,6 +124,11 @@ Be clear-eyed about this; a guard that overclaims is worse than none.
   It is not independent review.
 - **It does not protect credentials.** If the agent holds a production token, the token is
   the risk. Scope your tokens.
+- **Database coverage reads the SQL text.** Only a statement that is plainly a read passes,
+  but a plain-looking `SELECT my_function()` that writes, with no schema prefix, is not
+  seen, and a tool that takes its SQL under a key other than `query`, `sql` or `statement`
+  is judged by its name only. The connector's own credential is the real boundary: a
+  session that should only read production should hold a read-only connection.
 - **It only sees Claude Code.** The same agent using the same credentials elsewhere is
   outside it.
 - **Email coverage goes by tool and endpoint names.** A mail tool whose name does not say
