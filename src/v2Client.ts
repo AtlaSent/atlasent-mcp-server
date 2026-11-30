@@ -211,6 +211,7 @@ export async function evaluateBatch(
   try {
     const res = await fetch(`${baseUrl()}/v1-evaluate-batch`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: serialized,
       signal,
@@ -259,6 +260,7 @@ export async function evaluateStream(
   try {
     const res = await fetch(`${baseUrl()}/v1-evaluate-stream`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders({ Accept: "text/event-stream" }),
       body: JSON.stringify(body),
       signal,
@@ -415,6 +417,7 @@ export async function graphqlQuery(req: GraphqlRequest): Promise<GraphqlResponse
   try {
     const res = await fetch(`${baseUrl()}/v1-graphql`, {
       method: "POST",
+      redirect: "error",
       headers: buildHeaders(),
       body: serialized,
       signal,

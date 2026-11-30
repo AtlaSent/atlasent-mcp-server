@@ -61,7 +61,7 @@ export function githubFileAdapter(target: GithubFileTarget, content: string, opt
   const contentsUrl = `${api}/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/contents/${encPath(target.path)}`;
 
   async function getAt(ref: string): Promise<{ sha: string; content: string } | null> {
-    const res = await doFetch(`${contentsUrl}?ref=${encodeURIComponent(ref)}`, { headers, signal: AbortSignal.timeout(timeout) });
+    const res = await doFetch(`${contentsUrl}?ref=${encodeURIComponent(ref)}`, { headers, redirect: "error", signal: AbortSignal.timeout(timeout) });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`GitHub read ${res.status}`);
     const j = (await res.json()) as { sha?: unknown; content?: unknown; encoding?: unknown; type?: unknown };
@@ -96,6 +96,7 @@ export function githubFileAdapter(target: GithubFileTarget, content: string, opt
       if (base.startsWith("blob:")) body.sha = base.slice("blob:".length);
       const res = await doFetch(contentsUrl, {
         method: "PUT",
+        redirect: "error",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeout),

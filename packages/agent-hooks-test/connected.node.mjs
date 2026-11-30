@@ -962,3 +962,24 @@ test('a claim that takes longer than the plain 6 s cap still yields the verified
   const r = await decide({ host: 'claude-code', input: unattended(s.cwd), env: s.env, fetchImpl: slow });
   assert.equal(r.effect, 'allow');
 });
+
+
+test('credentialed hook requests refuse redirects and deny on transport rejection', async () => {
+  const s = setup();
+  let calls = 0;
+  const r = await decide({ host: 'claude-code', input: unattended(s.cwd), env: s.env, fetchImpl: async (_url, init) => {
+    calls++;
+    // Model fetch's redirect:error behavior without contacting any external host.
+    if (init.redirect !== 'error') return new Response('{}', { status: 200 });
+    throw new TypeError('redirect rejected');
+  } });
+  assert.equal(calls, 1);
+  assert.equal(r.effect, 'deny');
+  // Separately assert the request setting even if the hook catches exceptions.
+  let observed;
+  await decide({ host: 'claude-code', input: unattended(s.cwd), env: s.env, fetchImpl: async (_url, init) => {
+    observed = init.redirect;
+    throw new TypeError('redirect rejected');
+  } });
+  assert.equal(observed, 'error');
+});
