@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, openSync, writeSync, closeSync, fstatSync,
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setup } from './setup.mjs';
+import { demo } from './demo.mjs';
 import { cloudAuthorizer, validateConnection } from './cloud.mjs';
 import { runGate, validatePolicy } from './gate.mjs';
 
@@ -26,7 +27,9 @@ async function main() {
     args = [args[0], ...args.slice(2)];
     mode = 'run-dir';
   }
-  if (mode === 'setup-connected' && args.length >= 4 && args[2] === '--') {
+  if (mode === 'demo' && args.length === 0) {
+    await demo();
+  } else if (mode === 'setup-connected' && args.length >= 4 && args[2] === '--') {
     const connection = validateConnection(JSON.parse(readFileSync(args[1], 'utf8')));
     const dir = setup(args[0], args[3], args.slice(4), connection);
     console.error('Connected setup created: ' + dir + '\nReview CONNECTED-MODE.txt and policy.json before using the generated client entry.');
@@ -76,7 +79,7 @@ async function main() {
     try { await runGate({ policy, command: args[3], args: args.slice(4), audit, authorize }); }
     finally { closeSync(fd); }
   } else {
-    console.error('Usage:\n  atlasent-gate setup-connected NEW-directory connection.json -- /absolute/server [args...]\n  atlasent-gate check-connection connection.json\n  atlasent-gate run-connected policy.json connection.json activity-directory -- command [args...]\n  atlasent-gate setup NEW-directory -- /absolute/server [args...]\n  atlasent-gate run-dir policy.json activity-directory -- command [args...]\n  atlasent-gate init policy.json\n  atlasent-gate check policy.json\n  atlasent-gate run policy.json NEW-audit.jsonl -- command [args...]\n  atlasent-gate report audit.jsonl NEW-activity.html');
+    console.error('Usage:\n  atlasent-gate demo\n  atlasent-gate setup-connected NEW-directory connection.json -- /absolute/server [args...]\n  atlasent-gate check-connection connection.json\n  atlasent-gate run-connected policy.json connection.json activity-directory -- command [args...]\n  atlasent-gate setup NEW-directory -- /absolute/server [args...]\n  atlasent-gate run-dir policy.json activity-directory -- command [args...]\n  atlasent-gate init policy.json\n  atlasent-gate check policy.json\n  atlasent-gate run policy.json NEW-audit.jsonl -- command [args...]\n  atlasent-gate report audit.jsonl NEW-activity.html');
     process.exitCode = 2;
   }
 }

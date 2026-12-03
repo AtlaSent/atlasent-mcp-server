@@ -15,6 +15,10 @@ comes back `Blocked by AtlaSent Gate: no_matching_rule`. **Start at
 The rest of this page, starting here, covers the optional cloud mode, which is the
 less-proven half. Skip it unless you have a sandbox console already.
 
+## First-run local proof (next release)
+
+From a checkout: `node cli.mjs demo` from this directory. Once the release containing this command is published, run `npx -y @atlasent/mcp-gate demo` (Node 22+). It exercises the actual stdio gate and bundled in-memory server, checks that a forbidden simulated write leaves state unchanged, allows only an exact sandbox write, reads the result back and checks the metadata-only activity. No API key, real target, network calls by the demo or MCP client configuration required. Package installation itself can require network access. The command exits nonzero if any assertion fails and cleans its temporary files. The local result is not an organizational permit or proof of protection outside the gate.
+
 ## Existing sandbox console setup
 
 Console setup is live at `/integrations/mcp-gate`

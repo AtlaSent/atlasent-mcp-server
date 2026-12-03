@@ -125,6 +125,13 @@ jobs:
       - name: Unit tests
         run: node --test test/*.node.mjs
 
+      - name: First-run proof from the actual packaged CLI
+        run: |
+          set -euo pipefail
+          tgz="$(npm pack --pack-destination "$RUNNER_TEMP" | tail -1)"
+          cd "$RUNNER_TEMP"
+          npm exec --yes --package "file:$RUNNER_TEMP/$tgz" -- atlasent-gate demo
+
       - name: Setup generates a deny-by-default policy
         run: |
           set -euo pipefail
