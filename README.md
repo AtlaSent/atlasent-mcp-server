@@ -23,7 +23,13 @@ Try it in 60 seconds with no account: `npx -y @atlasent/mcp-server` (local mode,
 
 **Local blocking is free.** For a first-run proof using the real proxy and a harmless bundled server, see [MCP Gate's demo](./packages/mcp-gate#first-run-local-proof-next-release). The new command is available from source until its package release is published.
 
- To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Community plan. Hosted decisions, shared policies and approvals for a team are on the [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme).
+To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Community plan. Hosted decisions, shared policies and approvals for a team are on the [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme).
+
+## From a local control to organizational authority
+
+Community tools are useful without an Enterprise contract: explore the interface, block routed calls with explicit local rules, and inspect local activity. Hosted integration adds scoped access to runtime decisions and supported evidence, according to plan and verified configuration.
+
+Enterprise is the organizational operating layer, not a larger local rule file. It brings identity and delegation, independently governed policy and approvals, managed execution boundaries, coverage, evidence lineage and implementation support into the agreed deployment scope. The organization must validate that alternative execution paths cannot bypass the gate. Neither installation nor an `allow` response proves organizational enforcement or native effects.
 
 ### For engineers
 
