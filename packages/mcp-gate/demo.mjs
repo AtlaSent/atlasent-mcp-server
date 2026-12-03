@@ -27,7 +27,7 @@ export async function demo() {
     lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
     timer = setTimeout(() => child.kill('SIGKILL'), 15000);
     const call = async (id, method, params) => {
-      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\\n');
+      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
       const next = await lines.next();
       assert.equal(next.done,false);
       const response = JSON.parse(next.value);
@@ -36,7 +36,7 @@ export async function demo() {
       return response.result;
     };
     await call(1,'initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'community-demo',version:'1'}});
-    child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\\n');
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
     const tools = await call(2,'tools/list',{});
     assert.deepEqual(tools.tools.map(t=>t.name).sort(),['read_status','set_status']);
     const blocked = await call(3,'tools/call',{name:'set_status',arguments:{environment:'production',status:'refused-example'}});
@@ -49,7 +49,7 @@ export async function demo() {
     assert.equal((await exit)[0],0);
     const data = readFileSync(audit,'utf8');
     assert.doesNotMatch(data,/refused-example|production|set_status/);
-    const events = data.trim().split('\\n').map(JSON.parse);
+    const events = data.trim().split('\n').map(JSON.parse);
     assert.equal(events.filter(e=>e.status==='blocked').length,1);
     assert.equal(events.filter(e=>e.status==='server_returned').length,3);
     assert.ok(events.filter(e=>e.status==='server_returned').every(e=>e.verified===false));
