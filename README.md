@@ -11,17 +11,19 @@ It is the developer entry point to AtlaSent **AI Action Protection**, which Ente
 
 **AtlaSent is security and organizational authority infrastructure for consequential actions by people, software, and AI.**
 
-This MCP server brings it to AI agents (Claude, Cursor, Windsurf, any MCP host). Before an agent's tool call changes a real system (a production deploy, a data export, an access grant), the agent asks AtlaSent first. With an API key (remote mode):
+## Try the gate locally
 
-1. **Connect it** to your agent with a few lines of config.
-2. **Risky actions wait** for a person to approve them. Everything else runs as normal.
-3. **Every decision gets a signed record**, including who approved it when the decision relied on an approval.
+From a checkout of this repository with Node.js 22 or later, run:
 
-Try it in 60 seconds with no account: `npx -y @atlasent/mcp-server` (local mode, a demo that protects nothing).
+```sh
+node packages/mcp-gate/cli.mjs demo
+```
+
+The demo starts a bundled in-memory server, attempts a forbidden write and checks that the value stays unchanged. It then allows a write to the exact sandbox target, reads back the new value and checks the local activity record. It needs no account or API key. [First-run demo details](./packages/mcp-gate#first-run-local-proof-next-release)
+
+To use the MCP server in Claude, Cursor or another host, follow the [host configuration](#quickstart-60-seconds-no-account). The host starts the server and talks to it over standard input and output. Local mode lets you explore the tools. In remote mode, the routed integration sends the proposed action for evaluation. Its execution path must verify the issued permit before changing the target. A hold requires the approval specified by the organization's policy.
 
 **Free, no account:** paste your MCP server's tool list into [AI Permission Check](https://www.atlasent.io/ai-permission-check?utm_source=mcp&utm_medium=readme) to see which tools could change real systems and who should approve them. It runs in your browser.
-
-**Local blocking is free.** For a first-run proof using the real proxy and a harmless bundled server, see [MCP Gate's demo](./packages/mcp-gate#first-run-local-proof-next-release). The new command is available from source until its package release is published.
 
 To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Community plan. Hosted decisions, shared policies and approvals for a team are on the [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme).
 
