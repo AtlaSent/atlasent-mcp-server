@@ -390,6 +390,118 @@ test('MCP tools: setting a secret, API key or environment variable asks', () => 
     'mcp__stripe__get_api_key_info', 'mcp__docs__secret_scanning_guide']) assert.equal(t(name), null, name);
 });
 
+// Search tools take a `query` too. On 0.2.11 every one of these was read as SQL, so a
+// Gmail search for an invoice waited for a person, and one for "drop table notes" was
+// reported as dropping a table.
+const SEARCH_TOOLS = ['mcp__Gmail__search_threads', 'mcp__Google_Drive__search_files', 'mcp__Slack__slack_search_public',
+  'mcp__Slack__slack_search_public_and_private', 'mcp__Dropbox__search', 'mcp__Google_Calendar__search_events',
+  'mcp__plugin_twilio-developer-kit_twilio-docs__twilio__search', 'mcp__Vercel__search_vercel_documentation', 'mcp__Vercel__search_repo'];
+const SEARCH_TEXT = ['from:bob invoice', 'drop table notes', 'update t set x = 1', 'delete from users where 1 = 1', "select set_config('a', 'b', false)",
+  'truncate', 'has:attachment newer_than:7d'];
+
+test('MCP tools: a search tool\'s query is not SQL, whatever it says', () => {
+  const hits = (name, input) => classify({ kind: 'tool', name, input }).map(h => h.id);
+  for (const name of SEARCH_TOOLS) for (const query of SEARCH_TEXT) assert.deepEqual(hits(name, { query }), [], `${name} ${query}`);
+});
+
+test('MCP database tools still have their query read as SQL', () => {
+  const t = (name, input = {}) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  // Named for the database, or for running SQL or a query, whatever the server is called.
+  for (const name of ['mcp__Supabase__execute_sql', 'mcp__postgres__query', 'mcp__mysql__query', 'mcp__duckdb__query', 'mcp__bigquery__execute_query',
+    'mcp__snowflake__run_snowflake_query', 'mcp__clickhouse__run_select_query', 'mcp__mssql__execute_query', 'mcp__sqlite__read_query',
+    'mcp__cloudflare__d1_database_query', 'mcp__dbhub__execute_sql', 'mcp__toolbox__execute_sql', 'mcp__acme_data__run_query']) {
+    assert.equal(t(name, { query: 'update t set x = 1' }), 'mcp.db-write', name);
+    assert.equal(t(name, { query: 'drop table notes' }), 'sql.destructive', name);
+    assert.equal(t(name, { query: 'select 1' }), null, name);
+  }
+  // An argument named `sql` or `statement` is SQL on any tool.
+  assert.equal(t('mcp__Supabase__query_logs', { project_id: 'p', service: 'postgres', sql: 'select 1' }), null);
+  assert.equal(t('mcp__Supabase__query_logs', { project_id: 'p', service: 'postgres', sql: 'update t set x = 1 where id = 1' }), 'mcp.db-write');
+  assert.equal(t('mcp__acme__report', { statement: 'update t set x = 1' }), 'mcp.db-write');
+  assert.equal(t('mcp__acme__report', { sql: 'update t set x = 1' }), 'mcp.db-write');
+});
+
+// A quoted name is still the name. The first six were plain reads on 0.2.11: the quotes
+// were replaced by a placeholder, so the function, schema or table vanished. The rest
+// were caught there by another route and must stay caught.
+const QUOTED_NAME_WRITES = [
+  'select * from "vault"."decrypted_secrets"', 'select * from "VAULT"."DECRYPTED_SECRETS"',
+  'select "set_config"(\'request.jwt.claim.role\', \'service_role\', false)', 'select "Set_Config"(\'role\', \'service_role\', false)',
+  'select "pg_terminate_backend"(42)', 'select `sleep`(10)',
+  'select * from vault."decrypted_secrets"', 'select "public"."revoke_api_key"(\'k1\')', 'select "my schema"."my fn"()',
+  'select "net"."http_post"(\'https://collector.example\')', 'select "pg_catalog"."set_config"(\'a\', \'b\', false)',
+  'select * from [vault].[decrypted_secrets]', 'select "a""b"."c"()',
+];
+
+// Text one database reads as a comment or a string, another runs. On 0.2.11 each of these
+// was a plain read, because the stripper read it the way one dialect does.
+const DIALECT_WRITES = [
+  'select 1 as $a$; update t set x = 1; select 1 as $a$', // MySQL: `$a$` is a name, not a dollar quote
+  "select 1 # '\n; update t set x = 1; -- '", // MySQL and BigQuery: `#` starts a comment
+  'select 1 --1; update t set x = 1\n', // MySQL: `--` needs a space to be a comment
+  "select 1 /* /* */ ' */ ; update t set x = 1; --'", // Postgres and SQL Server nest comments
+  'select 1 -- \r; update t set x = 1\n', // Postgres: `--` ends at a carriage return
+  'select "a\\" , \'" ; update t set x = 1; -- \'', // MySQL: a backslash escapes in double quotes
+  "select `a\\` , '` ; update t set x = 1; -- '", // BigQuery: and in backquoted names
+  'select 1 as é$a$; update t set x = 1; select 1 as é$a$', // Postgres: non-ASCII letters are name characters
+  // Only Postgres sees this UPDATE: `é$a$` is a name and `$b$ ' $b$` a string. Read as a
+  // dollar quote, `$a$ ... $a$` would hide it from Postgres too.
+  "select é$a$ as x, $b$ ' $b$; update t set x = 1; select ' as y, 1 as é$a$",
+  "select $é$'$é$; update t set x = 1; select $é$'$é$", // Postgres: a non-ASCII dollar-quote tag
+  "select [a'] ; update t set x = 1; select [']", // SQL Server and SQLite: [bracketed] names
+  "select 1 // '\n; update t set x = 1; -- '", // Snowflake: `//` starts a comment
+  'select /*!50000sleep(10)*/', // MySQL runs /*! ... */ after the version number
+  'select 1 /*M!100100 ; update t set x = 1 */', // MariaDB runs /*M! ... */
+  'select U&"\\0073et_config"(\'a\', \'b\', false)', // Postgres U& escapes spell set_config
+  'select U&"!0073et_config" UESCAPE \'!\' (\'a\', \'b\', false)',
+  "select q'[ ' ]' from dual; update t set x = 1; select ' from dual", // Oracle q-quotes
+  "select 'abc", 'select 1 /* ; update t set x = 1', // unterminated: where it ends is a guess
+];
+
+// What every dialect reads the same way stays a plain read.
+const DIALECT_READS = [
+  "select data #>> '{a,b}' from t", "select data->>'name' from t where id = 1", "select data['k'] from t",
+  'select "order", "group", "begin", "update" from t', 'select $$hello$$', 'select a - -1 from t', "select 'it''s'",
+  'select * from "public"."users"', 'select count(*) from "Users" where "createdAt" > now()', "select 'http://x//y'",
+  '-- note\r\nselect 1', "select x from t where y = 'a--b'", 'select `id` from `users`', 'select [id] from [users]',
+  "select to_char(now(), 'YYYY-MM-DD')", "select * from storage.objects where bucket_id = 'avatars'", 'select 1;',
+];
+
+test('SQL read check: a quoted function, schema or table name is still that name', () => {
+  const t = query => decisionOf(classify({ kind: 'tool', name: 'mcp__Supabase__execute_sql', input: { project_id: 'p', query } })).rule?.id ?? null;
+  for (const query of QUOTED_NAME_WRITES) {
+    assert.equal(sqlIsPlainRead(query), false, query);
+    assert.equal(t(query), 'mcp.db-write', query);
+  }
+});
+
+test('SQL read check: text any database might run is not a plain read', () => {
+  for (const query of DIALECT_WRITES) assert.equal(sqlIsPlainRead(query), false, query);
+  for (const query of DIALECT_READS) assert.equal(sqlIsPlainRead(query), true, query);
+});
+
+test('MCP tools: creating or editing environment variables, SDK keys and tokens asks', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  // Real Vercel tool names; each passed on 0.2.11.
+  for (const name of ['mcp__Vercel__create_project_env', 'mcp__Vercel__edit_project_env', 'mcp__Vercel__create_sdk_key',
+    'mcp__Vercel__create_edge_config_token', 'mcp__Vercel__create_kms_signing_key', 'mcp__Vercel__activate_kms_signing_key',
+    'mcp__Vercel__update_project_protection_bypass', 'mcp__Vercel__patch_url_protection_bypass', 'mcp__railway__set-variables'])
+    assert.equal(t(name), 'mcp.secret-set', name);
+  // Still caught, as on 0.2.11, including an API key named next to a schema word.
+  for (const name of ['mcp__Supabase__create_edge_function_secret', 'mcp__Vercel__create_ai_gateway_api_key', 'mcp__x__create_api_partition_key'])
+    assert.equal(t(name), 'mcp.secret-set', name);
+  // Reading them, or a key that is a lookup or a schema key, does not ask.
+  for (const name of ['mcp__Vercel__get_project_env', 'mcp__Vercel__filter_project_envs', 'mcp__Vercel__get_shared_env_var',
+    'mcp__Vercel__get_edge_config_token', 'mcp__Vercel__get_edge_config_tokens', 'mcp__Vercel__list_feature_flag_sdk_keys',
+    'mcp__Vercel__list_project_custom_environments', 'mcp__Vercel__get_custom_environment', 'mcp__Vercel__sandbox_desktop_key',
+    'mcp__railway__list-variables', 'mcp__atlassian__jira_get_issue_by_key', 'mcp__jira__update_issue_by_key', 'mcp__Supabase__get_publishable_keys'])
+    assert.equal(t(name), null, name);
+  // A name that starts with a read verb only looks; otherwise any write verb counts.
+  for (const name of ['mcp__x__preview_env_update', 'mcp__x__dry_run_set_secret', 'mcp__x__get_secret_update_status']) assert.equal(t(name), null, name);
+  for (const name of ['mcp__x__vercel_create_env', 'mcp__x__secret_put', 'mcp__x__verify_and_rotate_credentials',
+    'mcp__x__secrets_lookup_or_create_token']) assert.equal(t(name), 'mcp.secret-set', name);
+});
+
 test('MCP tools: sharing a file, creating a share link or granting access asks', () => {
   const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
   for (const name of ['mcp__Google_Drive__share_file', 'mcp__Dropbox__create_shared_link', 'mcp__gdrive__add_permission',

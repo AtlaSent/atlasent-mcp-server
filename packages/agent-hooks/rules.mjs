@@ -216,40 +216,129 @@ function mailSendTool(name) {
 // a read passes. Listing the reads is short; listing the writes misses shapes.
 // ---------------------------------------------------------------------------
 
-// Remove comments and quoted text so a keyword inside them is not read as SQL. Wherever
-// this could disagree with a real database it errs towards seeing MORE code, never less:
-// Postgres nests block comments (ending at the first `*/` only shows more), `#` is an
-// operator in Postgres, so it is not treated as a comment, and MySQL runs `/*! ... */`, so
-// that is kept. A backslash inside a string makes the end of the string depend on the
-// dialect (MySQL escapes with it, standard Postgres does not), so the whole statement
-// is reported as uncertain rather than guessed.
-function stripSql(sql) {
-  let text = '';
-  let uncertain = false;
-  const ident = c => /[A-Za-z0-9_$]/.test(c ?? '');
+// Reading SQL means knowing where its strings and comments are, and databases disagree.
+// Text one database treats as a comment, another runs: MySQL ends a comment at `#` and
+// only takes `--` as one when a space follows, Postgres nests `/* */` and ends `--` at a
+// carriage return, MySQL runs `/*! ... */`, Postgres quotes a string with `$tag$` where
+// MySQL reads `$tag$` as a name, SQL Server and SQLite quote names with [brackets], and
+// Snowflake starts a comment with `//`. Guessing one dialect hides what another runs, and
+// reading every quote as code does not help either, because a quote mark that the
+// database ignores then starts a string that hides the next statement. So the text is
+// read the way each of these dialects reads it, and it is plainly a read only if it is one
+// under every reading. Wherever a reading could still disagree with a real database (a
+// backslash inside quotes, an unterminated quote or comment, Postgres `U&` escapes, Oracle
+// `q'` quotes), the statement is reported as uncertain rather than guessed.
+const SQL_DIALECTS = [
+  { name: 'postgres', nest: true, dollar: 'tagged', lineEnd: '[\\n\\r]' },
+  { name: 'mysql', hash: true, dashSpace: true, exec: true },
+  { name: 'sqlserver', nest: true, bracket: 'doubled' },
+  { name: 'sqlite', bracket: 'first' },
+  { name: 'snowflake', slash: true, dollar: 'plain' },
+  { name: 'bigquery', hash: true, triple: true },
+  { name: 'ansi' },
+];
+// A name may continue with any of these; Postgres also allows any non-ASCII letter.
+const SQL_NAME_CHAR = /[A-Za-z0-9_$\u0080-\uffff]/;
+const DOLLAR_TAGGED = /\$([A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/y;
+// A quoted name, as the checks for functions, schemas and the vault see it: its own text,
+// unquoted, lowercased, one word (`"my fn"` is one name, as SQL reads it).
+const nameOf = s => { const w = s.toLowerCase().replace(/[^a-z0-9_$]/g, '_'); return /^[a-z_]/.test(w) ? w : '_' + w; };
+
+// Reads `sql` as dialect `d`. `code` has strings and comments removed and every quoted
+// name replaced by a placeholder, because a quoted name is never a keyword (`"update"` is a
+// column). `names` is the same text with each quoted name written out, because a quoted
+// name is still the function or table it names (`"vault"."decrypted_secrets"`).
+function lexSql(sql, d) {
+  let code = '';
+  let names = '';
+  const out = (c, n = c) => { code += c; names += n; };
+  const nameBefore = i => i > 0 && SQL_NAME_CHAR.test(sql[i - 1]);
+  const UNCERTAIN = { uncertain: true };
+  // The end of a quoted run that doubles its closing mark to escape it. A backslash inside
+  // escapes in some dialects and not others; -1 when unterminated.
+  const quoted = (from, close, doubled = true, backslash = true) => {
+    for (let j = from; j < sql.length; j++) {
+      if (backslash && sql[j] === '\\') return -2;
+      if (sql[j] === close) { if (doubled && sql[j + 1] === close) { j++; continue; } return j; }
+    }
+    return -1;
+  };
+  const lineEnd = new RegExp(d.lineEnd ?? '\n', 'g');
+  let inExec = false;
   for (let i = 0; i < sql.length;) {
     const c = sql[i];
     const n = sql[i + 1];
-    if (c === '-' && n === '-') { const e = sql.indexOf('\n', i); i = e === -1 ? sql.length : e; text += ' '; continue; }
-    if (c === '/' && n === '*' && sql[i + 2] !== '!') { const e = sql.indexOf('*/', i + 2); i = e === -1 ? sql.length : e + 2; text += ' '; continue; }
-    if (c === "'") {
-      let j = i + 1;
-      for (; j < sql.length; j++) {
-        if (sql[j] === '\\') uncertain = true;
-        if (sql[j] === "'") { if (sql[j + 1] === "'") { j++; continue; } break; }
+    // Postgres U&"..." and U&'...' spell names and strings with escapes; Oracle q'[...]'
+    // picks its own closing mark. Neither is read here.
+    if (!nameBefore(i) && (((c === 'u' || c === 'U') && n === '&' && (sql[i + 2] === '"' || sql[i + 2] === "'"))
+      || ((c === 'q' || c === 'Q') && n === "'") || ((c === 'n' || c === 'N') && (n === 'q' || n === 'Q') && sql[i + 2] === "'"))) return UNCERTAIN;
+    // MySQL takes `--` as a comment only before an ASCII space or control character;
+    // anything else after it, a non-ASCII space included, is read as code, which shows more.
+    const lineComment = (c === '-' && n === '-' && (!d.dashSpace || i + 2 >= sql.length || sql.charCodeAt(i + 2) <= 32))
+      || (d.hash && c === '#') || (d.slash && c === '/' && n === '/');
+    if (lineComment) {
+      lineEnd.lastIndex = i;
+      const e = lineEnd.exec(sql);
+      i = e ? e.index : sql.length; out(' '); continue;
+    }
+    if (inExec && c === '*' && n === '/') { inExec = false; i += 2; out(' '); continue; }
+    if (c === '/' && n === '*') {
+      // MySQL and MariaDB run what is inside /*! ... */ and /*M! ... */, after an optional
+      // version number.
+      if (d.exec && (sql[i + 2] === '!' || (sql[i + 2] === 'M' && sql[i + 3] === '!'))) {
+        if (inExec) return UNCERTAIN;
+        i += sql[i + 2] === '!' ? 3 : 4;
+        while (/[0-9]/.test(sql[i] ?? '')) i++;
+        inExec = true; out(' '); continue;
       }
-      i = j + 1; text += " '' "; continue;
+      let depth = 1;
+      let j = i + 2;
+      while (j < sql.length && depth > 0) {
+        if (d.nest && sql[j] === '/' && sql[j + 1] === '*') { depth++; j += 2; continue; }
+        if (sql[j] === '*' && sql[j + 1] === '/') { depth--; j += 2; continue; }
+        j++;
+      }
+      if (depth > 0) return UNCERTAIN;
+      i = j; out(' '); continue;
     }
-    if (c === '"' || c === '`') { const e = sql.indexOf(c, i + 1); i = e === -1 ? sql.length : e + 1; text += ' ident '; continue; }
-    // A dollar quote only starts a token; `x$a$` is an identifier in Postgres, and
-    // treating it as a quote would hide everything up to the next `$a$`.
-    if (c === '$' && !ident(sql[i - 1])) {
-      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
-      if (m) { const e = sql.indexOf(m[0], i + m[0].length); i = e === -1 ? sql.length : e + m[0].length; text += " '' "; continue; }
+    if (d.triple && (c === "'" || c === '"') && n === c && sql[i + 2] === c) {
+      const e = sql.indexOf(c.repeat(3), i + 3);
+      if (e === -1 || sql.slice(i + 3, e).includes('\\')) return UNCERTAIN;
+      i = e + 3; out(" '' "); continue;
     }
-    text += c; i++;
+    if (c === "'" || (d.triple && c === '"')) {
+      const e = quoted(i + 1, c, !d.triple);
+      if (e < 0) return UNCERTAIN;
+      i = e + 1; out(" '' "); continue;
+    }
+    if (c === '"' || c === '`') {
+      const e = quoted(i + 1, c);
+      if (e < 0) return UNCERTAIN;
+      out(' ident ', ` ${nameOf(sql.slice(i + 1, e).split(c + c).join(c))} `); i = e + 1; continue;
+    }
+    if (c === '[' && d.bracket) {
+      // SQL Server doubles `]]` to escape it; SQLite ends the name at the first `]`.
+      // Neither escapes with a backslash.
+      const e = d.bracket === 'first' ? sql.indexOf(']', i + 1) : quoted(i + 1, ']', true, false);
+      if (e < 0) return UNCERTAIN;
+      const raw = sql.slice(i + 1, e);
+      out(' ident ', ` ${nameOf(d.bracket === 'first' ? raw : raw.split(']]').join(']'))} `); i = e + 1; continue;
+    }
+    // A dollar quote only starts a token: `x$a$` is a name in Postgres, and so is `$a$` in
+    // MySQL, which the MySQL reading sees.
+    if (c === '$' && d.dollar && !nameBefore(i)) {
+      DOLLAR_TAGGED.lastIndex = i;
+      const m = d.dollar === 'tagged' ? DOLLAR_TAGGED.exec(sql) : (n === '$' ? ['$$'] : null);
+      if (m) {
+        const e = sql.indexOf(m[0], i + m[0].length);
+        if (e === -1) return UNCERTAIN;
+        i = e + m[0].length; out(" '' "); continue;
+      }
+    }
+    out(c); i++;
   }
-  return { text, uncertain };
+  if (inExec) return UNCERTAIN;
+  return { code, names, uncertain: false };
 }
 
 const SQL_READ_START = /^\(*\s*(select|with|show|table|values|explain|describe|desc)\b/i;
@@ -268,11 +357,19 @@ const SQL_QUALIFIED_CALL = /\b(?!pg_catalog\b|information_schema\b)[A-Za-z_][A-Z
 const SQL_SECRET_READ = /\b(vault\s*\.|decrypted_secrets\b)/i;
 
 export function sqlIsPlainRead(sql) {
-  const { text, uncertain } = stripSql(String(sql ?? ''));
-  if (uncertain) return false;
-  const statements = text.split(';').map(s => s.trim()).filter(Boolean);
-  return statements.every(s => SQL_READ_START.test(s) && !SQL_WRITE_WORD.test(s) && !SQL_ACTING_FN.test(s)
-    && !SQL_QUALIFIED_CALL.test(s) && !SQL_SECRET_READ.test(s));
+  const text = String(sql ?? '');
+  return SQL_DIALECTS.every(d => {
+    const { code, names, uncertain } = lexSql(text, d);
+    if (uncertain) return false;
+    // A placeholder or a written-out name never holds a `;`, so both split alike.
+    const named = names.split(';');
+    return code.split(';').every((s, k) => {
+      const statement = s.trim();
+      if (!statement) return true;
+      return SQL_READ_START.test(statement) && !SQL_WRITE_WORD.test(statement)
+        && !SQL_ACTING_FN.test(named[k]) && !SQL_QUALIFIED_CALL.test(named[k]) && !SQL_SECRET_READ.test(named[k]);
+    });
+  });
 }
 
 // SQL that switches off the database's own protections. None of it destroys data, so
@@ -292,38 +389,75 @@ const SQL_WEAKEN = [
   /\b(create|alter)\s+policy\b[^;]*\b(using|with\s+check)\s*\(\s*true\s*\)/i,
 ];
 
-// Words that say a server or a tool is a database.
+// Words that say a server or a tool is a database. Any word containing `sql` does too
+// (`mssql`, `libsql`, `cloudsql`, `execute_sql`).
 const DB_WORD = new Set(['supabase', 'neon', 'neondb', 'planetscale', 'postgres', 'postgresql', 'pg', 'mysql', 'mariadb', 'sqlite', 'turso', 'xata',
   'cockroach', 'cockroachdb', 'db', 'database', 'databases', 'sql', 'bigquery', 'snowflake', 'clickhouse', 'mongo', 'mongodb', 'redis', 'upstash',
-  'dynamodb', 'd1', 'prisma', 'convex', 'firestore', 'firebase']);
+  'dynamodb', 'd1', 'prisma', 'convex', 'firestore', 'firebase',
+  'duckdb', 'motherduck', 'redshift', 'athena', 'trino', 'presto', 'databricks', 'spanner', 'alloydb', 'timescale', 'timescaledb', 'tidb',
+  'singlestore', 'yugabyte', 'yugabytedb', 'cassandra', 'scylla', 'scylladb', 'cosmosdb', 'influxdb', 'questdb', 'surrealdb', 'couchdb',
+  'couchbase', 'arangodb', 'neo4j', 'cypher', 'memgraph', 'hasura', 'postgrest', 'pglite', 'dolt', 'materialize', 'risingwave', 'starrocks',
+  'teradata', 'vertica', 'firebolt', 'greenplum', 'citus', 'rds', 'warehouse']);
 const MIGRATION_WORD = new Set(['migrate', 'migration', 'migrations']);
+const dbWord = w => DB_WORD.has(w) || w.includes('sql');
+// A tool that runs or executes a query (`run_query`, `execute_query`) is a database tool
+// whatever its server is called; a search tool searches.
+const RUN_WORD = new Set(['run', 'execute', 'exec']);
+// The same database test the name-based check below uses.
+function databaseTool(server, tool) {
+  const words = nameWords(tool);
+  return nameWords(server).some(dbWord) || words.some(w => dbWord(w) || MIGRATION_WORD.has(w))
+    || (words.some(w => RUN_WORD.has(w)) && words.some(w => w === 'query' || w === 'queries'));
+}
 // What changes a hosted database project rather than reading it: applying a migration,
 // pausing or restoring the project, merging or promoting a branch into production.
 const DB_CHANGE_WORD = new Set(['apply', 'migrate', 'migration', 'pause', 'restore', 'merge', 'rebase', 'promote', 'failover', 'upgrade', 'import']);
+// `query` is SQL only on a database tool: Gmail, Drive, Slack and every search tool take a
+// `query` too, and reading "from:bob invoice" as SQL made every search wait for a person.
+// An argument named `sql` or `statement` says what it holds on any tool, so a database
+// server whose name this list does not know is still read.
 const SQL_INPUT_KEYS = ['query', 'sql', 'statement'];
-const sqlInputOf = input => (input !== null && typeof input === 'object' ? SQL_INPUT_KEYS.map(k => input[k]).filter(x => typeof x === 'string') : []);
+const SQL_NAMED_KEYS = ['sql', 'statement'];
+const toolParts = name => { const m = /^mcp__(.+?)__(.+)$/.exec(name); return m ? [m[1], m[2]] : ['', name]; };
+function sqlInputOf(name, input) {
+  if (input === null || typeof input !== 'object') return [];
+  const [server, tool] = toolParts(String(name ?? ''));
+  return (databaseTool(server, tool) ? SQL_INPUT_KEYS : SQL_NAMED_KEYS).map(k => input[k]).filter(x => typeof x === 'string');
+}
 function mcpDbWrite(name, input) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   if (!m) return false;
-  if (sqlInputOf(input).some(q => !sqlIsPlainRead(q))) return true;
+  if (sqlInputOf(name, input).some(q => !sqlIsPlainRead(q))) return true;
   if (MCP_READ_VERB.test(m[2])) return false;
-  const words = nameWords(m[2]);
-  const db = nameWords(m[1]).some(w => DB_WORD.has(w)) || words.some(w => DB_WORD.has(w) || MIGRATION_WORD.has(w));
-  return db && words.some(w => DB_CHANGE_WORD.has(w));
+  return databaseTool(m[1], m[2]) && nameWords(m[2]).some(w => DB_CHANGE_WORD.has(w));
 }
 
-// Setting a secret, an API key or an environment variable replaces a credential the
+// Setting a secret, a key, a token or an environment variable replaces a credential the
 // system will trust: a webhook secret the attacker knows, a key that points elsewhere.
-const WRITE_VERB = new Set(['create', 'set', 'update', 'put', 'add', 'upsert', 'rotate', 'edit', 'write', 'store', 'replace', 'save', 'import', 'generate', 'mint', 'issue', 'new']);
+// Platforms name these tools in their own words (`create_project_env`, `create_sdk_key`,
+// `create_edge_config_token`), so any of those nouns counts, not only `api_key` or
+// `env_var`. Plural `variables` counts because tools that set several at once set
+// configuration (`set-variables`); singular `variable` alone is a debugger or a notebook.
+// `bypass` is a deployment-protection bypass secret.
+const SECRET_NOUN = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'key', 'keys', 'password', 'passwords',
+  'passphrase', 'env', 'envs', 'environment', 'environments', 'dotenv', 'envvar', 'envvars', 'variables', 'vars', 'bypass']);
+// One-word compounds: `apikey`, `sshkey`, `accesstoken`, `clientsecret`.
+const SECRET_NOUN_END = /.(key|keys|token|tokens|secret|secrets|credential|credentials|password|passwords)$/;
+const WRITE_VERB = new Set(['create', 'set', 'update', 'put', 'add', 'upsert', 'rotate', 'edit', 'write', 'store', 'replace', 'save', 'import', 'generate',
+  'mint', 'issue', 'new', 'patch', 'activate', 'regenerate', 'roll', 'renew', 'sync', 'push', 'upload', 'change', 'register', 'attach']);
+// A `key` that is a lookup or a schema key, not a credential: `update_issue_by_key`,
+// `add_foreign_key`. Any name that also says `api` still counts.
+const NOT_A_SECRET_KEY = new Set(['by', 'foreign', 'primary', 'partition', 'sort', 'cache', 'idempotency']);
+const secretNounAt = (w, k) => (SECRET_NOUN.has(w[k]) || SECRET_NOUN_END.test(w[k]))
+  && !((w[k] === 'key' || w[k] === 'keys') && NOT_A_SECRET_KEY.has(w[k - 1]) && !w.includes('api'));
+// A tool whose name starts with a read verb only looks (`get_project_env`,
+// `list_feature_flag_sdk_keys`); otherwise a write verb anywhere in the name counts, so
+// `vercel_create_env` and `verify_and_rotate_credentials` write.
 function mcpSecretSet(name) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   if (!m || MCP_READ_VERB.test(m[2])) return false;
   const w = nameWords(m[2]);
-  const has = x => w.includes(x);
-  const secret = ['secret', 'secrets', 'credential', 'credentials', 'apikey', 'apikeys', 'envvar', 'envvars'].some(has)
-    || (has('api') && (has('key') || has('keys')))
-    || ((has('env') || has('environment')) && ['var', 'vars', 'variable', 'variables'].some(has));
-  return secret && w.some(x => WRITE_VERB.has(x));
+  return w.some((_, k) => secretNounAt(w, k)) && w.some(x => WRITE_VERB.has(x));
 }
 
 // Sharing a file, making a link or granting access sends data out of the account, and
@@ -568,7 +702,7 @@ export const RULES = [
     tool: name => { const m = /^mcp__.+?__(.+)$/.exec(name); return !!m && !MCP_READ_VERB.test(m[1]) && MCP_DESTRUCTIVE.test(m[1]); } },
   { id: 'mcp.db-write', effect: 'ask', kind: 'ship', description: 'Changing a hosted database through an MCP tool: SQL that is not plainly a read, applying a migration, or pausing, restoring or merging a database project or branch',
     tool: mcpDbWrite },
-  { id: 'mcp.secret-set', effect: 'ask', kind: 'tamper', description: 'Setting a secret, API key or environment variable through an MCP tool',
+  { id: 'mcp.secret-set', effect: 'ask', kind: 'tamper', description: 'Setting a secret, key, token or environment variable through an MCP tool',
     tool: mcpSecretSet },
   { id: 'share.external', effect: 'ask', kind: 'leak', description: 'Sharing a file or folder, creating a share link, or granting someone access through an MCP tool',
     tool: shareExternal },
@@ -597,8 +731,8 @@ export function classify(action, policy = { rules: {}, custom: [] }) {
   } else if (action.kind === 'tool') {
     // SQL passed to a database MCP tool is still SQL. Its rules go first, so when both
     // match, the report names what the statement does (drops a table, disables RLS)
-    // rather than only that it writes.
-    const sql = sqlInputOf(action.input).join('\n');
+    // rather than only that it writes. A search tool's `query` is not SQL.
+    const sql = sqlInputOf(action.name, action.input).join('\n');
     if (sql) for (const r of RULES) if (r.sql && r.text(sql, [['sql']])) add(r.id, r.effect, r.description);
     for (const r of RULES) if (r.tool && r.tool(String(action.name ?? ''), action.input ?? {})) add(r.id, r.effect, r.description);
     for (const c of policy.custom ?? []) if (c.tool && c.regex.test(String(action.name ?? ''))) add(c.id, c.effect, c.description);

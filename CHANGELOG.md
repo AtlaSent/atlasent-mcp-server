@@ -578,6 +578,21 @@ stable and will not change without a major version bump.
   - Still not commercially ready until the live staging proof passes.
 - 0.2.7: the plugin and marketplace descriptions, and the top of the README,
   now state that Node.js 18 or later is required. Behavior is unchanged.
+- 0.2.12:
+  - A search tool's `query` is no longer read as SQL. Every Gmail, Drive and
+    Slack search waited for a person, and one for "drop table notes" was
+    reported as dropping a table. `query` is SQL only on a tool named for a
+    database or SQL, or one that runs a query; `sql` and `statement` are SQL on
+    any tool.
+  - A quoted name no longer hides what it names: `"vault"."decrypted_secrets"`,
+    `"set_config"(…)`, `"pg_terminate_backend"(…)` and `` `sleep`(…) `` passed as
+    plain reads. The SQL is now read as Postgres, MySQL, SQL Server, SQLite,
+    Snowflake and BigQuery each read it, and passes only if it is a read under
+    all of them, so comment and quote syntax one database ignores cannot hide a
+    write from the check.
+  - Creating or editing an environment variable, SDK key or token asks
+    (`create_project_env`, `edit_project_env`, `create_sdk_key`,
+    `create_edge_config_token`); these passed before.
 
 ### `@atlasent/mcp-gate` — Unreleased
 
