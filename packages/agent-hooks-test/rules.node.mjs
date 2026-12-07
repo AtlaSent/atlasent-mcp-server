@@ -753,7 +753,8 @@ test('MCP tools: a read joined to a delete, a share or a send is not a read', ()
     // Read from the verb on, this starts with `cancel`, which sends nothing; the part after
     // the join still sends.
     'mcp__Gmail__get_cancel_and_send',
-    // A camelCase read verb is a read verb, but `send` after it stops the excuse.
+    // A camelCase name does not start with a read verb as written, so it is not excused
+    // (as on main).
     'mcp__Gmail__getSendMessage']) assert.equal(t(name), 'mail.send', name);
   assert.equal(t('mcp__acme__get_and_drop_logs'), 'mcp.destructive');
   // A camelCase name is split into words too.
@@ -895,14 +896,73 @@ test('MCP tools: a delete, share or send word after a read verb stops the excuse
 });
 
 // Each asked on 5e6d310, which tested the read verb on the name as written.
-test('MCP tools: a camelCase read verb is a read verb', () => {
+// Round 6. Only a name as written gets the read excuse. A camelCase name does not: an
+// acronym runs into the join word after it (`getURLAndPublish` is `get`, `urland`,
+// `publish`), so the join is not seen. Splitting the name before looking for the read
+// verb (556f7cb) let `getURLAndPublish`, `fetchJSONThenDeploy` and
+// `getIDAndEnableAutoreply` run with no prompt, and `getVacationResponder` and
+// `checkForwarding`, which asked on main. So a camelCase read of a release asks, as on
+// 5e6d310.
+test('MCP tools: a camelCase read name gets no read excuse', () => {
   const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
-  for (const name of ['mcp__github__listReleases', 'mcp__github__getLatestRelease', 'mcp__x__listReleasesOrTags'])
-    assert.equal(t(name), null, name);
-  for (const name of ['mcp__acme__getAndDeleteFile', 'mcp__acme__deleteFile', 'mcp__acme__getDeleteFile', 'mcp__acme__listAndDropTables'])
-    assert.equal(t(name), 'mcp.destructive', name);
-  assert.equal(t('mcp__Gmail__getSendMessage'), 'mail.send');
+  for (const name of ['mcp__github__getURLAndPublish', 'mcp__vercel__fetchJSONThenDeploy', 'mcp__github__listReleases',
+    'mcp__github__getLatestRelease', 'mcp__acme__getAndDeleteFile', 'mcp__acme__deleteFile',
+    'mcp__acme__getDeleteFile', 'mcp__acme__listAndDropTables']) assert.equal(t(name), 'mcp.destructive', name);
+  for (const name of ['mcp__gmail__getIDAndEnableAutoreply', 'mcp__Gmail__getVacationResponder', 'mcp__Gmail__checkForwarding',
+    'mcp__Gmail__getSendMessage']) assert.equal(t(name), 'mail.send', name);
   assert.equal(t('mcp__drive__getFileAndAddPermission'), 'share.external');
+  // The database rule's read excuse too.
+  for (const name of ['mcp__supabase__getMigration', 'mcp__supabase__getURLAndApplyMigration'])
+    assert.equal(t(name), 'mcp.db-write', name);
+  // The same names in snake case still read.
+  for (const name of ['mcp__github__list_releases', 'mcp__github__get_latest_release', 'mcp__Gmail__get_vacation_settings',
+    'mcp__supabase__get_migration']) assert.equal(t(name), null, name);
+});
+
+// The read verb must start the name as written and be followed by `_`, `-`, `.` or
+// nothing. Each of these ran with no prompt on 556f7cb, which joined the name's words
+// with `_` before testing it and so turned any character into a separator.
+test('MCP tools: a read verb followed by any other character is no excuse', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__x__getçdeploy', 'mcp__x___get_deploy', 'mcp__x__get deploy', 'mcp__x__get:publish'])
+    assert.equal(t(name), 'mcp.destructive', name);
+});
+
+// A look-alike letter hides a join word (`ɑnd` is not `and`), so a name with any character
+// outside ASCII gets no read excuse in any rule. Each ran with no prompt on main, 5e6d310
+// and 556f7cb, while the ASCII name asked.
+test('MCP tools: a name with any character outside ASCII gets no read excuse', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  assert.equal(t('mcp__x__get_and_publish'), 'mcp.destructive');
+  assert.equal(t('mcp__x__get_ɑnd_publish'), 'mcp.destructive');
+  assert.equal(t('mcp__x__list_releases_é'), 'mcp.destructive');
+  assert.equal(t('mcp__Gmail__get_thread_and_enable_autoreply'), 'mail.send');
+  assert.equal(t('mcp__Gmail__get_thread_ɑnd_enable_autoreply'), 'mail.send');
+  // The database rule's read excuse too: `get_migration` reads, the same with a letter
+  // outside ASCII does not.
+  assert.equal(t('mcp__supabase__get_migration'), null);
+  assert.equal(t('mcp__supabase__get_migration_é'), 'mcp.db-write');
+});
+
+// A tool named only `query`, `sql` or `execute` runs what it is given, on any server.
+// The first two ran with no prompt on 556f7cb: only `query`, `sql` and `statement` were
+// read, and only as strings.
+test('MCP tools: a tool named only query, sql or execute is a database tool', () => {
+  const t = (name, input = {}) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  assert.equal(t('mcp__prod__query', { sql: { text: 'DROP TABLE x' } }), 'sql.destructive');
+  assert.equal(t('mcp__prod__query', { statement_text: 'DROP TABLE x' }), 'sql.destructive');
+  assert.equal(t('mcp__prod__QUERY', { queryText: 'DROP TABLE x' }), 'sql.destructive');
+  assert.equal(t('mcp__prod__Sql', { params: { sql: 'update t set x = 1' } }), 'mcp.db-write');
+  assert.equal(t('mcp__prod__execute', { SqlStatements: ['DROP TABLE x'] }), 'sql.destructive');
+  assert.equal(t('mcp__prod__Execute'), 'mcp.db-write');
+  // On any server: the Claude Docs connector's `query` takes no SQL argument, so it
+  // always asks.
+  assert.equal(t('mcp__analytics__execute', { body: { sql: 'DROP TABLE x' } }), 'sql.destructive');
+  assert.equal(t('mcp__Claude_Docs__query', { container: { kind: 'project', id: 'x' }, ref: { object: 'node', id: 'y' } }), 'mcp.db-write');
+  assert.equal(t('mcp__prod__query', { sql: { text: 'select 1' } }), null);
+  // Only the whole name: a longer name is judged by its words as before.
+  assert.equal(t('mcp__acme__query_help'), null);
+  assert.equal(t('mcp__metabase__execute_card', { card_id: 1 }), null);
 });
 
 test('writes to the guard or agent hook configuration need approval', () => {

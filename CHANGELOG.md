@@ -581,7 +581,8 @@ stable and will not change without a major version bump.
 - 0.2.12:
   - 0.2.12 asks more often than 0.2.11. The guard only asks a person, so an
     unnecessary prompt costs a click and a missed one can cost a database.
-    Every change below asks in more cases, except one list of exact names.
+    Every change below asks in more cases, except one list of exact
+    (connector, tool) pairs.
   - `query`, `sql` and `statement` are read as SQL on every MCP tool, as in
     0.2.11, whatever the server is called (`mcp__app__query`,
     `mcp__hex__execute`), now in any case and as a string or a list of strings.
@@ -637,9 +638,18 @@ stable and will not change without a major version bump.
     `fetch_and_share_file`, `get_and_send_message` and `get_email_and_send`
     ask. Gmail-style reads with a send word after the verb (`list_send_as`,
     `check_send_quota`, `get_send_status`) now ask too. CamelCase names are
-    split into words, so `deleteFile`, `dropTable` and `getAndDeleteFile` ask,
-    and a camelCase read (`listReleases`, `getLatestRelease`) passes as its
-    snake_case form does.
+    split into words, so `deleteFile`, `dropTable` and `getAndDeleteFile` ask.
+  - Only a name as written gets a read verb's excuse, in every rule: the read
+    verb must start the name and be followed by `_`, `-`, `.` or nothing. A
+    camelCase read gets none, because an acronym runs into the join word after
+    it (`getURLAndPublish`), so `listReleases` and `getLatestRelease` ask.
+    Nor does a name with any character outside ASCII, where a look-alike
+    letter hides a join word: `get_ɑnd_publish` passed in 0.2.11.
+  - A tool named only `query`, `sql` or `execute`, in any case, is a database
+    tool on any server, so its SQL is read under any SQL-named argument at any
+    depth (`mcp__prod__query` with `sql: { text: … }` or `statement_text`
+    passed), and it asks when none holds its SQL. The Claude Docs connector's
+    `query` always asks.
   - A mail name that joins actions sends if any of them sends, so a draft or an
     undo in one part excuses no other (`get_draft_and_forward`,
     `cancel_and_send`, `undo_send_and_forward`). A sharing name that joins

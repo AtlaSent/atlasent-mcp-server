@@ -175,8 +175,7 @@ const MCP_DESTRUCTIVE = /(^|[_\-.])(delete|drop|destroy|remove|truncate|purge|te
 // Tools that only read (`list_releases`, `get_deployment`) are not destructive whatever
 // noun follows the verb.
 const MCP_READ_VERB = /^(list|get|read|search|describe|fetch|view|show|query|find|count|check|preview|diff|dry[_-]?run)([_\-.]|$)/i;
-// A read verb first excuses a name, written in any case style (`list_releases`,
-// `listReleases`), with two exceptions:
+// A read verb first excuses a name, as written (`list_releases`), with two exceptions:
 // - a word after the read verb deletes, shares or sends (`get_delete_file`,
 //   `get_n_delete`, `fetch_with_delete`, `get_send_status`), with or without a join word;
 // - the name joins a second action to the read (`get_or_delete_file`,
@@ -184,12 +183,17 @@ const MCP_READ_VERB = /^(list|get|read|search|describe|fetch|view|show|query|fin
 //   after the read verb, so a word before the join (`email`) still counts. Each rule
 //   reads every joined part itself (a send in any part sends, a sharing verb and what
 //   it shares may sit in different parts).
+// Only a name as written gets the excuse: a camelCase name (`listReleases`) does not, since
+// an acronym runs into a join word (`getURLAndPublish`), and neither does a name with any
+// character outside ASCII, where a look-alike letter hides a join word (`get_ɑnd_publish`).
 const JOIN_WORD = new Set(['and', 'or', 'then', 'plus']);
+const NON_ASCII = /[\u0080-\uffff]/;
+const readVerbFirst = tool => !NON_ASCII.test(tool) && MCP_READ_VERB.test(tool);
 const READ_STOP_DESTROY = new Set(['delete', 'drop', 'destroy', 'remove', 'truncate', 'purge', 'wipe', 'erase', 'terminate', 'revoke']);
 const readStopWord = x => READ_STOP_DESTROY.has(x) || SHARE_VERB.has(x) || MAIL_SEND_WORD.has(x);
 function onlyReads(server, tool, rule) {
+  if (!readVerbFirst(tool)) return false;
   const w = nameWords(tool);
-  if (!MCP_READ_VERB.test(w.join('_'))) return false;
   if (w.slice(1).some(readStopWord)) return false;
   return !w.some(x => JOIN_WORD.has(x)) || !rule(`mcp__${server}__${w.slice(1).join('_')}`);
 }
@@ -473,11 +477,15 @@ const DB_WORD = new Set(['supabase', 'neon', 'neondb', 'planetscale', 'postgres'
   'teradata', 'vertica', 'firebolt', 'greenplum', 'citus', 'rds', 'warehouse']);
 const MIGRATION_WORD = new Set(['migrate', 'migration', 'migrations']);
 const dbWord = w => DB_WORD.has(w) || w.includes('sql') || w.endsWith('db');
-// A tool that runs a query is a database tool on any server (`run_saved_query`).
+// A tool that runs a query is a database tool on any server (`run_saved_query`), and so is
+// a tool named only `query` or `execute`, in any case. (A tool named `sql` already is one:
+// any word containing `sql` means a database.)
 const RUN_WORD = new Set(['run', 'execute', 'exec']);
+const DATABASE_TOOL_NAME = new Set(['query', 'execute']);
 function databaseTool(server, tool) {
   const words = nameWords(tool);
-  return nameWords(server).some(dbWord) || words.some(w => dbWord(w) || MIGRATION_WORD.has(w))
+  return DATABASE_TOOL_NAME.has(tool.toLowerCase())
+    || nameWords(server).some(dbWord) || words.some(w => dbWord(w) || MIGRATION_WORD.has(w))
     || (words.some(w => RUN_WORD.has(w)) && words.some(w => w === 'query' || w === 'queries'));
 }
 // What changes a hosted database project rather than reading it: applying a migration,
@@ -564,7 +572,7 @@ function mcpDbWrite(name, input) {
   if (sql.some(q => !sqlIsPlainRead(q))) return true;
   const words = nameWords(m[2]);
   if (sql.length === 0 && databaseTool(m[1], m[2]) && runsSql(words)) return true;
-  if (MCP_READ_VERB.test(m[2]) && !words.some(w => WRITE_VERB.has(w) || DB_CHANGE_VERB.has(w))) return false;
+  if (readVerbFirst(m[2]) && !words.some(w => WRITE_VERB.has(w) || DB_CHANGE_VERB.has(w))) return false;
   return databaseTool(m[1], m[2]) && words.some(w => DB_CHANGE_WORD.has(w));
 }
 
