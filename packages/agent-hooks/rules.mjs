@@ -390,74 +390,150 @@ const SQL_WEAKEN = [
 ];
 
 // Words that say a server or a tool is a database. Any word containing `sql` does too
-// (`mssql`, `libsql`, `cloudsql`, `execute_sql`).
+// (`mssql`, `libsql`, `cloudsql`, `execute_sql`), and so does any word ending in `db`
+// (`mydb`, `duckdb`, `surrealdb`). Ordinary English words (`warehouse`, `materialize`)
+// are left out: an inventory tool would read as a database.
 const DB_WORD = new Set(['supabase', 'neon', 'neondb', 'planetscale', 'postgres', 'postgresql', 'pg', 'mysql', 'mariadb', 'sqlite', 'turso', 'xata',
   'cockroach', 'cockroachdb', 'db', 'database', 'databases', 'sql', 'bigquery', 'snowflake', 'clickhouse', 'mongo', 'mongodb', 'redis', 'upstash',
   'dynamodb', 'd1', 'prisma', 'convex', 'firestore', 'firebase',
-  'duckdb', 'motherduck', 'redshift', 'athena', 'trino', 'presto', 'databricks', 'spanner', 'alloydb', 'timescale', 'timescaledb', 'tidb',
-  'singlestore', 'yugabyte', 'yugabytedb', 'cassandra', 'scylla', 'scylladb', 'cosmosdb', 'influxdb', 'questdb', 'surrealdb', 'couchdb',
-  'couchbase', 'arangodb', 'neo4j', 'cypher', 'memgraph', 'hasura', 'postgrest', 'pglite', 'dolt', 'materialize', 'risingwave', 'starrocks',
-  'teradata', 'vertica', 'firebolt', 'greenplum', 'citus', 'rds', 'warehouse']);
+  'motherduck', 'redshift', 'trino', 'databricks', 'alloydb', 'timescale', 'singlestore', 'yugabyte', 'scylla', 'couchbase', 'neo4j',
+  'memgraph', 'hasura', 'postgrest', 'pglite', 'risingwave', 'starrocks', 'teradata', 'vertica', 'firebolt', 'greenplum', 'citus']);
 const MIGRATION_WORD = new Set(['migrate', 'migration', 'migrations']);
-const dbWord = w => DB_WORD.has(w) || w.includes('sql');
-// A tool that runs or executes a query (`run_query`, `execute_query`) is a database tool
-// whatever its server is called; a search tool searches.
+const dbWord = w => DB_WORD.has(w) || w.includes('sql') || w.endsWith('db');
+// A tool named for nothing but running SQL: `query`, `execute`, `run_query`, `execute_sql`.
+const RUNS_SQL_WORD = new Set(['query', 'queries', 'execute', 'exec', 'run', 'sql', 'raw', 'statement', 'statements']);
 const RUN_WORD = new Set(['run', 'execute', 'exec']);
 // The same database test the name-based check below uses.
 function databaseTool(server, tool) {
   const words = nameWords(tool);
   return nameWords(server).some(dbWord) || words.some(w => dbWord(w) || MIGRATION_WORD.has(w))
-    || (words.some(w => RUN_WORD.has(w)) && words.some(w => w === 'query' || w === 'queries'));
+    || (words.some(w => RUN_WORD.has(w)) && words.some(w => w === 'query' || w === 'queries'))
+    || (words.length > 0 && words.every(w => RUNS_SQL_WORD.has(w)));
 }
 // What changes a hosted database project rather than reading it: applying a migration,
 // pausing or restoring the project, merging or promoting a branch into production.
 const DB_CHANGE_WORD = new Set(['apply', 'migrate', 'migration', 'pause', 'restore', 'merge', 'rebase', 'promote', 'failover', 'upgrade', 'import']);
-// `query` is SQL only on a database tool: Gmail, Drive, Slack and every search tool take a
-// `query` too, and reading "from:bob invoice" as SQL made every search wait for a person.
-// An argument named `sql` or `statement` says what it holds on any tool, so a database
-// server whose name this list does not know is still read.
-const SQL_INPUT_KEYS = ['query', 'sql', 'statement'];
-const SQL_NAMED_KEYS = ['sql', 'statement'];
+
+// Gmail, Drive, Slack and every search tool take a `query` too, and reading "from:bob
+// invoice" as SQL made every search wait for a person. Which tools hold SQL cannot be
+// told from the server's name (the reference Postgres server's tool is just `query`, and
+// people name servers what they like), so `query` is SQL everywhere except where the tool
+// plainly searches: its name starts or ends with a search verb (`search_threads`,
+// `domains_suggest`) and says neither that it runs SQL nor that it changes data
+// (`find_and_delete`), or the server is a mail, file, chat, docs or work-tracking
+// service, or Vercel, and nothing in the name says database. Code hosts are not on the
+// list: their servers can send raw GraphQL, which never passes as a read.
+const SEARCH_VERB = new Set(['search', 'find', 'lookup', 'list', 'browse', 'autocomplete', 'suggest']);
+const DATA_CHANGE_VERB = new Set(['create', 'insert', 'update', 'upsert', 'set', 'put', 'write', 'edit', 'modify', 'alter', 'replace',
+  'delete', 'drop', 'destroy', 'remove', 'truncate', 'purge', 'wipe', 'erase']);
+const NON_DB_SERVICE = new Set(['gmail', 'mail', 'email', 'outlook', 'drive', 'gdrive', 'onedrive', 'sharepoint', 'dropbox', 'box', 'slack',
+  'discord', 'teams', 'notion', 'linear', 'jira', 'confluence', 'atlassian', 'calendar', 'gcal', 'docs', 'gdocs', 'slides', 'figma', 'asana',
+  'trello', 'clickup', 'todoist', 'zendesk', 'intercom', 'vercel']);
+function queryIsSql(server, tool) {
+  const sw = nameWords(server);
+  const tw = nameWords(tool);
+  // Many servers prefix their own name (`slack_search_public`, `twilio__search`).
+  let k = 0;
+  while (k < tw.length - 1 && sw.includes(tw[k])) k++;
+  const rest = tw.slice(k);
+  if (rest.length > 0 && rest.every(w => RUNS_SQL_WORD.has(w))) return true;
+  if ((SEARCH_VERB.has(rest[0]) || SEARCH_VERB.has(rest[rest.length - 1]))
+    && !tw.some(w => RUN_WORD.has(w) || w.includes('sql') || DATA_CHANGE_VERB.has(w))) return false;
+  return !(sw.some(w => NON_DB_SERVICE.has(w)) && !sw.some(dbWord) && !tw.some(dbWord));
+}
+// `statement` is also a plain-language field (a Linear issue's problem statement), so it
+// is SQL on a database tool, or when the text starts as SQL does. `sql` is SQL on any tool.
+const SQL_KEYWORD_START = /^(select|insert|update|delete|merge|upsert|replace|with|drop|create|alter|truncate|rename|grant|revoke|call|exec|execute|do|copy|load|explain|analyze|analyse|show|describe|desc|table|values|set|reset|begin|start|commit|rollback|savepoint|release|lock|unlock|vacuum|reindex|cluster|comment|refresh|attach|detach|pragma|use|prepare|deallocate|declare|fetch|move|listen|notify|unlisten|import|export|flush|kill|optimize|repair|handler|security|discard|checkpoint|reassign|abort|end|close|purge|install|uninstall|shutdown)\b/i;
+function looksLikeSql(text) {
+  let s = text;
+  for (;;) {
+    s = s.replace(/^[\s(]+/, '');
+    if (/^(--|#|\/\/)/.test(s)) {
+      const e = s.search(/[\n\r]/);
+      if (e === -1) return false;
+      s = s.slice(e);
+      continue;
+    }
+    if (s.startsWith('/*')) {
+      // MySQL runs /*! ... */, and an unterminated comment is a guess.
+      const e = s.indexOf('*/');
+      if (/^\/\*M?!/.test(s) || e === -1) return true;
+      s = s.slice(e + 2);
+      continue;
+    }
+    return SQL_KEYWORD_START.test(s);
+  }
+}
 const toolParts = name => { const m = /^mcp__(.+?)__(.+)$/.exec(name); return m ? [m[1], m[2]] : ['', name]; };
 function sqlInputOf(name, input) {
   if (input === null || typeof input !== 'object') return [];
   const [server, tool] = toolParts(String(name ?? ''));
-  return (databaseTool(server, tool) ? SQL_INPUT_KEYS : SQL_NAMED_KEYS).map(k => input[k]).filter(x => typeof x === 'string');
+  const out = [];
+  if (typeof input.sql === 'string') out.push(input.sql);
+  if (typeof input.query === 'string' && queryIsSql(server, tool)) out.push(input.query);
+  if (typeof input.statement === 'string' && (databaseTool(server, tool) || looksLikeSql(input.statement))) out.push(input.statement);
+  return out;
 }
+// A name that starts with a read verb only looks, unless a verb that changes something
+// appears anywhere in it: `get_or_apply_migration`, `fetch_and_rotate_token`.
+const DB_CHANGE_VERB = new Set([...DB_CHANGE_WORD].filter(w => w !== 'migration'));
 function mcpDbWrite(name, input) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   if (!m) return false;
   if (sqlInputOf(name, input).some(q => !sqlIsPlainRead(q))) return true;
-  if (MCP_READ_VERB.test(m[2])) return false;
-  return databaseTool(m[1], m[2]) && nameWords(m[2]).some(w => DB_CHANGE_WORD.has(w));
+  const words = nameWords(m[2]);
+  if (MCP_READ_VERB.test(m[2]) && !words.some(w => WRITE_VERB.has(w) || DB_CHANGE_VERB.has(w))) return false;
+  return databaseTool(m[1], m[2]) && words.some(w => DB_CHANGE_WORD.has(w));
 }
 
 // Setting a secret, a key, a token or an environment variable replaces a credential the
 // system will trust: a webhook secret the attacker knows, a key that points elsewhere.
-// Platforms name these tools in their own words (`create_project_env`, `create_sdk_key`,
-// `create_edge_config_token`), so any of those nouns counts, not only `api_key` or
-// `env_var`. Plural `variables` counts because tools that set several at once set
-// configuration (`set-variables`); singular `variable` alone is a debugger or a notebook.
-// `bypass` is a deployment-protection bypass secret.
-const SECRET_NOUN = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'key', 'keys', 'password', 'passwords',
-  'passphrase', 'env', 'envs', 'environment', 'environments', 'dotenv', 'envvar', 'envvars', 'variables', 'vars', 'bypass']);
-// One-word compounds: `apikey`, `sshkey`, `accesstoken`, `clientsecret`.
-const SECRET_NOUN_END = /.(key|keys|token|tokens|secret|secrets|credential|credentials|password|passwords)$/;
+// These nouns are a credential whatever else the name says. `bypass` is a
+// deployment-protection bypass secret.
+const SECRET_NOUN = new Set(['secret', 'secrets', 'credential', 'credentials', 'password', 'passwords', 'passphrase', 'dotenv', 'envvar', 'envvars',
+  'apikey', 'apikeys', 'accesstoken', 'accesstokens', 'authtoken', 'authtokens', 'privatekey', 'sshkey', 'sshkeys', 'clientsecret', 'bypass']);
+// These are one only when something says so: a Redis key, a localisation key, a design
+// token, a Conda env and a Figma variable are not credentials. Platforms name their
+// tools in their own words (`create_project_env`, `create_sdk_key`,
+// `create_edge_config_token`), so the context is a credential word in the name or a
+// deployment, CI or secrets platform. A variable also counts next to `env`.
+const KEY_NOUN = new Set(['key', 'keys', 'token', 'tokens']);
+const ENV_NOUN = new Set(['env', 'envs', 'environment', 'environments']);
+const VAR_NOUN = new Set(['var', 'vars', 'variable', 'variables']);
+const CREDENTIAL_CONTEXT = new Set(['api', 'access', 'auth', 'oauth', 'sdk', 'signing', 'deploy', 'deployment', 'ci', 'secret', 'secrets', 'project',
+  'kms', 'ssh', 'gpg', 'pgp', 'encryption', 'webhook', 'client', 'bot', 'refresh', 'service', 'personal', 'bearer', 'jwt',
+  // Only credentials are rotated, rolled, regenerated or minted.
+  'rotate', 'regenerate', 'roll', 'mint']);
+// A CI or infrastructure variable is configuration a pipeline trusts (GitLab, Terraform
+// Cloud and Bitbucket call them variables).
+const VAR_CONTEXT = new Set(['pipeline', 'pipelines', 'workspace', 'workspaces', 'repository', 'repo', 'group', ...ENV_NOUN]);
+const SECRET_PLATFORM = new Set(['vercel', 'netlify', 'railway', 'render', 'heroku', 'fly', 'flyio', 'gitlab', 'github', 'bitbucket', 'terraform',
+  'tfc', 'tfe', 'circleci', 'jenkins', 'buildkite', 'travis', 'doppler', 'infisical', 'pulumi', 'spacelift', 'env0', 'codefresh', 'drone',
+  'harness', 'devops', 'azure', 'vault', '1password', 'onepassword', 'bitwarden']);
 const WRITE_VERB = new Set(['create', 'set', 'update', 'put', 'add', 'upsert', 'rotate', 'edit', 'write', 'store', 'replace', 'save', 'import', 'generate',
   'mint', 'issue', 'new', 'patch', 'activate', 'regenerate', 'roll', 'renew', 'sync', 'push', 'upload', 'change', 'register', 'attach']);
 // A `key` that is a lookup or a schema key, not a credential: `update_issue_by_key`,
 // `add_foreign_key`. Any name that also says `api` still counts.
 const NOT_A_SECRET_KEY = new Set(['by', 'foreign', 'primary', 'partition', 'sort', 'cache', 'idempotency']);
-const secretNounAt = (w, k) => (SECRET_NOUN.has(w[k]) || SECRET_NOUN_END.test(w[k]))
-  && !((w[k] === 'key' || w[k] === 'keys') && NOT_A_SECRET_KEY.has(w[k - 1]) && !w.includes('api'));
-// A tool whose name starts with a read verb only looks (`get_project_env`,
-// `list_feature_flag_sdk_keys`); otherwise a write verb anywhere in the name counts, so
-// `vercel_create_env` and `verify_and_rotate_credentials` write.
+function namesSecret(server, w) {
+  const all = nameWords(server).concat(w);
+  const platform = all.some(x => SECRET_PLATFORM.has(x));
+  const credential = all.some(x => CREDENTIAL_CONTEXT.has(x));
+  return w.some((x, k) => {
+    if (SECRET_NOUN.has(x)) return true;
+    if (KEY_NOUN.has(x)) return (platform || credential) && !((x === 'key' || x === 'keys') && NOT_A_SECRET_KEY.has(w[k - 1]) && !w.includes('api'));
+    if (ENV_NOUN.has(x)) return platform || credential;
+    if (VAR_NOUN.has(x)) return platform || credential || all.some(y => VAR_CONTEXT.has(y));
+    return false;
+  });
+}
+// A write verb anywhere in the name counts, even after a read verb: `get_or_create_api_key`
+// and `fetch_and_rotate_token` write.
 function mcpSecretSet(name) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
-  if (!m || MCP_READ_VERB.test(m[2])) return false;
+  if (!m) return false;
   const w = nameWords(m[2]);
-  return w.some((_, k) => secretNounAt(w, k)) && w.some(x => WRITE_VERB.has(x));
+  return w.some(x => WRITE_VERB.has(x)) && namesSecret(m[1], w);
 }
 
 // Sharing a file, making a link or granting access sends data out of the account, and

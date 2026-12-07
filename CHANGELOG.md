@@ -581,9 +581,14 @@ stable and will not change without a major version bump.
 - 0.2.12:
   - A search tool's `query` is no longer read as SQL. Every Gmail, Drive and
     Slack search waited for a person, and one for "drop table notes" was
-    reported as dropping a table. `query` is SQL only on a tool named for a
-    database or SQL, or one that runs a query; `sql` and `statement` are SQL on
-    any tool.
+    reported as dropping a table. `query` is still SQL on every other tool,
+    whatever the server is called (`mcp__app__query`, `mcp__hex__execute`): it
+    is skipped only when the tool's name starts or ends with a search verb and
+    says neither that it runs SQL nor that it changes data, or the server is a
+    mail, file, chat, docs or work-tracking service and nothing in the name says
+    database. A search tool on a database server (`search_docs`) searches too.
+    `sql` is SQL on any tool; `statement` on a database tool, or when the text
+    starts as SQL does, so a ticket's problem statement no longer asks.
   - A quoted name no longer hides what it names: `"vault"."decrypted_secrets"`,
     `"set_config"(…)`, `"pg_terminate_backend"(…)` and `` `sleep`(…) `` passed as
     plain reads. The SQL is now read as Postgres, MySQL, SQL Server, SQLite,
@@ -592,7 +597,14 @@ stable and will not change without a major version bump.
     write from the check.
   - Creating or editing an environment variable, SDK key or token asks
     (`create_project_env`, `edit_project_env`, `create_sdk_key`,
-    `create_edge_config_token`); these passed before.
+    `create_edge_config_token`), and so does a CI or infrastructure variable
+    (GitLab, Terraform Cloud, Bitbucket); these passed before. A key, token,
+    env or variable counts when the name says it is a credential or the server
+    is a deployment, CI or secrets platform, so a Redis `set_key`, a translation
+    key, a Figma variable or a conda env does not ask.
+  - A read verb at the start of a name excuses it only when no write verb
+    follows: `get_or_create_api_key`, `fetch_and_rotate_token` and
+    `get_or_apply_migration` ask.
 
 ### `@atlasent/mcp-gate` — Unreleased
 
