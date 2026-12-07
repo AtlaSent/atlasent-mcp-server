@@ -175,17 +175,23 @@ const MCP_DESTRUCTIVE = /(^|[_\-.])(delete|drop|destroy|remove|truncate|purge|te
 // Tools that only read (`list_releases`, `get_deployment`) are not destructive whatever
 // noun follows the verb.
 const MCP_READ_VERB = /^(list|get|read|search|describe|fetch|view|show|query|find|count|check|preview|diff|dry[_-]?run)([_\-.]|$)/i;
-// A read verb first excuses a name unless the name joins a second action to the read
-// (`get_or_delete_file`, `fetch_and_share_file`, `get_email_and_send`). Then the rule
-// reads the whole name after the read verb, and each part after a join word, so a word
-// before the join (`email`) still counts.
+// A read verb first excuses a name, written in any case style (`list_releases`,
+// `listReleases`), with two exceptions:
+// - a word after the read verb deletes, shares or sends (`get_delete_file`,
+//   `get_n_delete`, `fetch_with_delete`, `get_send_status`), with or without a join word;
+// - the name joins a second action to the read (`get_or_delete_file`,
+//   `fetch_and_share_file`, `get_email_and_send`) and the rule matches the whole name
+//   after the read verb, so a word before the join (`email`) still counts. Each rule
+//   reads every joined part itself (a send in any part sends, a sharing verb and what
+//   it shares may sit in different parts).
 const JOIN_WORD = new Set(['and', 'or', 'then', 'plus']);
+const READ_STOP_DESTROY = new Set(['delete', 'drop', 'destroy', 'remove', 'truncate', 'purge', 'wipe', 'erase', 'terminate', 'revoke']);
+const readStopWord = x => READ_STOP_DESTROY.has(x) || SHARE_VERB.has(x) || MAIL_SEND_WORD.has(x);
 function onlyReads(server, tool, rule) {
-  if (!MCP_READ_VERB.test(tool)) return false;
   const w = nameWords(tool);
-  if (!w.some(x => JOIN_WORD.has(x))) return true;
-  const caught = part => part.length > 0 && rule(`mcp__${server}__${part.join('_')}`);
-  return !caught(w.slice(1)) && !w.some((x, j) => JOIN_WORD.has(x) && caught(w.slice(j + 1)));
+  if (!MCP_READ_VERB.test(w.join('_'))) return false;
+  if (w.slice(1).some(readStopWord)) return false;
+  return !w.some(x => JOIN_WORD.has(x)) || !rule(`mcp__${server}__${w.slice(1).join('_')}`);
 }
 // The name is matched as written and split into words, so camelCase names (`deleteFile`,
 // `getAndDeleteFile`) match too.
@@ -210,17 +216,31 @@ const MAIL_SEND_WORD = new Set(['send', 'reply', 'replyall', 'forward', 'fwd', '
 const MAIL_AUTO_WORD = new Set(['forwarding', 'autoforward', 'autoforwarding', 'vacation', 'autoreply', 'autoresponder', 'responder']);
 // Undoing or cancelling a send stops mail; it does not send any.
 const MAIL_UNDO_WORD = new Set(['undo', 'cancel', 'unschedule', 'unsend']);
+// Whether one action sends: an undo first sends nothing (`cancel_scheduled_send`), and
+// writing or editing a draft sends nothing (`create_draft`, `draft_reply`) while sending
+// one does (`send_draft`, `drafts.send`).
+function mailActionSends(words) {
+  if (!words.length || MAIL_UNDO_WORD.has(words[0])) return false;
+  if (words.some(w => w === 'draft' || w === 'drafts')) return words.includes('send');
+  return words.some(w => MAIL_SEND_WORD.has(w) || MAIL_AUTO_WORD.has(w));
+}
+// The parts of a name between join words: `get_draft_and_forward` is `get_draft` and
+// `forward`.
+function joinedParts(words) {
+  const parts = [[]];
+  for (const w of words) if (JOIN_WORD.has(w)) parts.push([]); else parts[parts.length - 1].push(w);
+  return parts.filter(p => p.length);
+}
+// A name that joins actions sends if any of them sends, so a draft or an undo in one part
+// (`get_draft_and_forward`, `cancel_and_send`) does not excuse another. The whole name is
+// read as one action too, so a later undo (`get_thread_and_cancel_send`) excuses
+// nothing that asked before.
 function mailSendTool(name) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   if (!m || onlyReads(m[1], m[2], mailSendTool)) return false;
   const words = nameWords(m[2]);
-  if (!words.length || MAIL_UNDO_WORD.has(words[0])) return false;
   const mail = nameWords(m[1]).some(MAIL_SERVER_WORD) || words.some(MAIL_TOOL_WORD);
-  if (!mail) return false;
-  // Writing or editing a draft sends nothing (`create_draft`, `draft_reply`); sending
-  // one does (`send_draft`, `drafts.send`).
-  if (words.some(w => w === 'draft' || w === 'drafts')) return words.includes('send');
-  return words.some(w => MAIL_SEND_WORD.has(w) || MAIL_AUTO_WORD.has(w));
+  return mail && (mailActionSends(words) || joinedParts(words).some(mailActionSends));
 }
 
 // ---------------------------------------------------------------------------
@@ -467,38 +487,83 @@ const DB_CHANGE_WORD = new Set(['apply', 'migrate', 'migration', 'pause', 'resto
 // `query`, `sql` and `statement` are read as SQL on every tool. Which tools hold SQL
 // cannot be told from their names (the reference Postgres server's tool is just `query`,
 // and people name servers and tools what they like), and every attempt to tell searches
-// apart by pattern let a write through. So the only exception is this list of exact tool
-// names, matched without regard to case on everything after `mcp__<server>__`. Each is a
-// well-known search whose `query` is search text in the provider's own syntax. A name
-// with one more word, or another verb, is not on the list. The exception never applies
-// to a database tool (which includes every tool on a database server) or when the tool
-// is also given `sql`, and it covers `query` only.
-const SEARCH_QUERY_TOOL = new Map([
-  ['search_docs', 'documentation search: the query is words to look up'],
-  ['search_threads', 'Gmail thread search: the query is Gmail search syntax (from:, has:, newer_than:)'],
-  ['search_messages', 'mail or chat message search: the query is the provider\'s search syntax'],
-  ['search_files', 'Google Drive file search: the query is Drive query syntax (title contains \'x\')'],
-  ['search_events', 'Google Calendar event search: the query is free text'],
-]);
-export const SEARCH_QUERY_TOOLS = [...SEARCH_QUERY_TOOL.keys()];
+// apart by pattern let a write through. So the only exception is this list of exact
+// (connector, tool) pairs, for the search tools of real connectors whose `query` is
+// search text in the provider's own syntax. The tool must match exactly, without regard
+// to case. The server must be the connector: its lowercase name equals the connector's
+// or ends in `_` and the connector's (`claude_ai_Gmail`). Whoever configures the host
+// chooses the server name, so this trusts that configuration. The exception never
+// applies to a database tool (which includes every tool on a database server: its
+// arguments are read by the database reader below before the list is looked at) or when
+// the tool is also given an argument whose name contains `sql`, and it covers `query`
+// only.
+const SEARCH_QUERY_TOOL = [
+  ['gmail', 'search_threads', 'Gmail thread search: the query is Gmail search syntax (from:, has:, newer_than:)'],
+  ['google_drive', 'search_files', 'Google Drive file search: the query is Drive query syntax (title contains \'x\')'],
+  ['google_calendar', 'search_events', 'Google Calendar event search: the query is free text'],
+  ['slack', 'slack_search_public', 'Slack message search: the query is Slack search syntax (in:, from:)'],
+  ['slack', 'slack_search_public_and_private', 'Slack message search: the query is Slack search syntax (in:, from:)'],
+  ['slack', 'slack_search_channels', 'Slack channel search: the query is words in channel names'],
+  ['slack', 'slack_search_users', 'Slack user search: the query is words in names and profiles'],
+  ['dropbox', 'search', 'Dropbox file search: the query is words in file names and contents'],
+];
+export const SEARCH_QUERY_TOOLS = SEARCH_QUERY_TOOL.map(([server, tool]) => [server, tool]);
 const toolParts = name => { const m = /^mcp__(.+?)__(.+)$/.exec(name); return m ? [m[1], m[2]] : ['', name]; };
-const searchQueryOnly = (server, tool, input) => server !== '' && SEARCH_QUERY_TOOL.has(tool.toLowerCase())
-  && !databaseTool(server, tool) && !('sql' in input);
-const SQL_INPUT_KEYS = ['query', 'sql', 'statement'];
+function searchQueryOnly(server, tool, input) {
+  const s = server.toLowerCase(), t = tool.toLowerCase();
+  return SEARCH_QUERY_TOOL.some(([cs, ct]) => t === ct && (s === cs || s.endsWith(`_${cs}`)))
+    && !Object.keys(input).some(k => k.toLowerCase().includes('sql'));
+}
+const SQL_INPUT_KEYS = new Set(['query', 'sql', 'statement']);
+// On a database tool, SQL is read under any argument whose name says it holds SQL
+// (`sqlStatements`, `sql_query`, `queries`), at any depth (`params.sql`), and every
+// string below such an argument counts, in lists and objects too.
+const SQL_KEY = /sql|quer(y|ies)|statement/i;
+function sqlInDatabaseInput(input) {
+  const out = [];
+  const stack = [[input, false]];
+  while (stack.length) {
+    const [v, isSql] = stack.pop();
+    if (typeof v === 'string') { if (isSql) out.push(v); }
+    else if (Array.isArray(v)) for (let i = v.length - 1; i >= 0; i--) stack.push([v[i], isSql]);
+    else if (v !== null && typeof v === 'object') {
+      const keys = Object.keys(v);
+      for (let i = keys.length - 1; i >= 0; i--) stack.push([v[keys[i]], isSql || SQL_KEY.test(keys[i])]);
+    }
+  }
+  return out;
+}
+// On any other tool, `query`, `sql` and `statement` (in any case) are read as SQL, as a
+// string or a list of strings.
 function sqlInputOf(name, input) {
   if (input === null || typeof input !== 'object') return [];
   const [server, tool] = toolParts(String(name ?? ''));
+  if (server !== '' && databaseTool(server, tool)) return sqlInDatabaseInput(input);
   const search = searchQueryOnly(server, tool, input);
-  return SQL_INPUT_KEYS.filter(k => typeof input[k] === 'string' && !(k === 'query' && search)).map(k => input[k]);
+  const out = [];
+  for (const k of Object.keys(input)) {
+    const key = k.toLowerCase();
+    if (!SQL_INPUT_KEYS.has(key) || (key === 'query' && search)) continue;
+    const v = input[k];
+    if (typeof v === 'string') out.push(v);
+    else if (Array.isArray(v)) for (const x of v) if (typeof x === 'string') out.push(x);
+  }
+  return out;
 }
+// A database tool whose name says it runs SQL (`query`, `run_sql`, `execute_sql`,
+// `run_sql_transaction`, `run_notebook`) but whose SQL the reader cannot find in its
+// arguments may run anything, so it asks.
+const runsSql = words => words.some(w => RUN_WORD.has(w) || w === 'query' || w === 'transaction' || w === 'transactions');
 // A name that starts with a read verb only looks, unless a verb that changes something
 // appears anywhere in it: `get_or_apply_migration`, `fetch_and_rotate_token`.
 const DB_CHANGE_VERB = new Set([...DB_CHANGE_WORD].filter(w => w !== 'migration'));
 function mcpDbWrite(name, input) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   if (!m) return false;
-  if (sqlInputOf(name, input).some(q => !sqlIsPlainRead(q))) return true;
+  const sql = sqlInputOf(name, input);
+  if (sql.some(q => !sqlIsPlainRead(q))) return true;
   const words = nameWords(m[2]);
+  if (sql.length === 0 && databaseTool(m[1], m[2]) && runsSql(words)) return true;
   if (MCP_READ_VERB.test(m[2]) && !words.some(w => WRITE_VERB.has(w) || DB_CHANGE_VERB.has(w))) return false;
   return databaseTool(m[1], m[2]) && words.some(w => DB_CHANGE_WORD.has(w));
 }
@@ -550,6 +615,9 @@ function shareExternal(name) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
   if (!m || onlyReads(m[1], m[2], shareExternal)) return false;
   const w = nameWords(m[2]);
+  // A name that joins actions shares if it has a sharing verb and something shared in any
+  // order (`list_permissions_and_add`, `get_access_or_grant`).
+  if (w.some(x => JOIN_WORD.has(x)) && w.some(x => SHARE_VERB.has(x)) && w.some(x => SHARE_WORD.has(x))) return true;
   // A sharing verb followed by what it shares (`share_file`, `create_shared_link`,
   // `gdrive_add_permission`). `request_access` asks someone else for access; it shares
   // nothing.
@@ -812,7 +880,7 @@ export function classify(action, policy = { rules: {}, custom: [] }) {
   } else if (action.kind === 'tool') {
     // SQL passed to a database MCP tool is still SQL. Its rules go first, so when both
     // match, the report names what the statement does (drops a table, disables RLS)
-    // rather than only that it writes. A listed search tool's `query` is not SQL.
+    // rather than only that it writes. A listed connector search's `query` is not SQL.
     const sql = sqlInputOf(action.name, action.input).join('\n');
     if (sql) for (const r of RULES) if (r.sql && r.text(sql, [['sql']])) add(r.id, r.effect, r.description);
     for (const r of RULES) if (r.tool && r.tool(String(action.name ?? ''), action.input ?? {})) add(r.id, r.effect, r.description);

@@ -300,11 +300,14 @@ test('MCP tools: sending email asks, drafting and reading do not', () => {
     'mcp__gmail__send_draft', 'mcp__gmail__drafts.send', 'mcp__gmail__users_messages_send', 'mcp__gmail__schedule_send',
     'mcp__outlook__send_mail', 'mcp__ms365__sendMail', 'mcp__ms365__reply_to_mail_message', 'mcp__resend__send-email', 'mcp__sendgrid__send',
     'mcp__mailchimp__send_campaign', 'mcp__zapier__gmail_send_email', 'mcp__crm__send_notification_email',
-    'mcp__gmail__update_vacation_responder', 'mcp__gmail__create_forwarding_address']) assert.equal(t(name), 'mail.send', name);
+    'mcp__gmail__update_vacation_responder', 'mcp__gmail__create_forwarding_address',
+    // A read verb does not excuse a send word after it, so these reads ask too: a name
+    // cannot tell `get_send_status` from a tool that sends.
+    'mcp__gmail__list_send_as', 'mcp__gmail__check_send_quota']) assert.equal(t(name), 'mail.send', name);
   for (const name of ['mcp__Gmail__create_draft', 'mcp__Gmail__update_draft', 'mcp__Gmail__list_drafts', 'mcp__Gmail__get_draft',
     'mcp__Gmail__get_message', 'mcp__Gmail__get_thread', 'mcp__Gmail__search_threads', 'mcp__Gmail__label_message',
     'mcp__Gmail__trash_thread', 'mcp__Gmail__mark_message_spam', 'mcp__gws__gmail_draft_reply', 'mcp__gmail__get_vacation_settings',
-    'mcp__gmail__list_send_as', 'mcp__gmail__check_send_quota', 'mcp__gmail__undo_send', 'mcp__gmail__cancel_scheduled_send',
+    'mcp__gmail__list_forwarding_addresses', 'mcp__gmail__undo_send', 'mcp__gmail__cancel_scheduled_send',
     'mcp__email__validate_address', 'mcp__k8s__port_forward', 'mcp__Google_Calendar__respond_to_event']) assert.equal(t(name), null, name);
   // Deleting a draft is still a deletion.
   assert.equal(t('mcp__Gmail__delete_draft'), 'mcp.destructive');
@@ -396,30 +399,33 @@ test('MCP tools: setting a secret, API key or environment variable asks', () => 
 // every pattern tried let a write through.
 const SEARCH_TEXT = ['from:bob invoice', 'drop table notes', 'update t set x = 1', 'delete from users where 1 = 1', "select set_config('a', 'b', false)",
   'truncate', 'has:attachment newer_than:7d', "title contains 'budget' and mimeType = 'application/pdf'"];
-// Each listed tool, as real servers name it. A new entry fails this test until it has one.
-const LISTED_SEARCHES = {
-  search_docs: ['mcp__cloudflare-docs__search_docs', 'mcp__stripe__search_docs'],
-  search_threads: ['mcp__Gmail__search_threads', 'mcp__claude_ai_Gmail__search_threads'],
-  search_messages: ['mcp__gmail__search_messages', 'mcp__outlook__search_messages'],
-  search_files: ['mcp__Google_Drive__search_files'],
-  search_events: ['mcp__Google_Calendar__search_events'],
-};
+// Each listed (connector, tool) pair, under the server names hosts give it. A new pair
+// fails this test until it has one.
+const LISTED_SEARCHES = [
+  ['gmail', 'search_threads', ['mcp__Gmail__search_threads', 'mcp__claude_ai_Gmail__search_threads']],
+  ['google_drive', 'search_files', ['mcp__Google_Drive__search_files', 'mcp__claude_ai_Google_Drive__search_files']],
+  ['google_calendar', 'search_events', ['mcp__Google_Calendar__search_events', 'mcp__claude_ai_Google_Calendar__search_events']],
+  ['slack', 'slack_search_public', ['mcp__Slack__slack_search_public', 'mcp__claude_ai_Slack__slack_search_public']],
+  ['slack', 'slack_search_public_and_private', ['mcp__Slack__slack_search_public_and_private']],
+  ['slack', 'slack_search_channels', ['mcp__Slack__slack_search_channels']],
+  ['slack', 'slack_search_users', ['mcp__Slack__slack_search_users']],
+  ['dropbox', 'search', ['mcp__Dropbox__search', 'mcp__claude_ai_Dropbox__search']],
+];
+const pairKey = ([server, tool]) => `${server}/${tool}`;
 
-test('MCP tools: the query of a listed search tool is search text', () => {
+test('MCP tools: the query of a listed connector search is search text', () => {
   const hits = (name, input) => classify({ kind: 'tool', name, input }).map(h => h.id);
-  assert.deepEqual(Object.keys(LISTED_SEARCHES).sort(), [...SEARCH_QUERY_TOOLS].sort());
-  for (const [entry, names] of Object.entries(LISTED_SEARCHES)) {
-    // Case does not matter, after the server's prefix.
-    for (const name of [...names, names[0].replace(entry, entry.toUpperCase())])
+  assert.deepEqual(LISTED_SEARCHES.map(pairKey).sort(), SEARCH_QUERY_TOOLS.map(pairKey).sort());
+  for (const [server, tool, names] of LISTED_SEARCHES) {
+    // Case does not matter, in the server's name or the tool's.
+    for (const name of [...names, `mcp__${server.toUpperCase()}__${tool.toUpperCase()}`])
       for (const query of SEARCH_TEXT) assert.deepEqual(hits(name, { query }), [], `${name} ${query}`);
   }
-  // Supabase's documentation search sends GraphQL as `graphql_query`, which is never read.
-  assert.deepEqual(hits('mcp__Supabase__search_docs', { graphql_query: '{ searchDocs(query: "drop table") { nodes { title } } }' }), []);
 });
 
 // The list matches whole names only. One more word, another verb, another spelling or the
 // server's name in front is a different tool, and its query is SQL.
-test('MCP tools: a name near a listed search tool is not on the list', () => {
+test('MCP tools: a name near a listed connector search is not on the list', () => {
   const t = (name, input) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
   for (const name of ['mcp__Gmail__search_threads_and_delete', 'mcp__Gmail__search_threads_all', 'mcp__Gmail__delete_search_threads',
     'mcp__Gmail__search_and_delete_threads', 'mcp__Gmail__gmail_search_threads', 'mcp__Gmail__searchThreads', 'mcp__Gmail__search-threads',
@@ -495,9 +501,9 @@ test('MCP tools: a search name\'s query is SQL whatever its other words', () => 
     'mcp__app__search_and_clear', 'mcp__app__search_and_flush', 'mcp__app__find_and_kill', 'mcp__app__search_and_disable'])
     assert.equal(t(name, { query: 'drop table users' }), 'sql.destructive', name);
   // Plain nouns do not make a search either, and nor does reading logs.
-  for (const name of ['mcp__Slack__slack_search_public_and_private', 'mcp__app__search_orders_by_customer', 'mcp__acme__acme_search_orders',
+  for (const name of ['mcp__app__slack_search_public_and_private', 'mcp__app__search_orders_by_customer', 'mcp__acme__acme_search_orders',
     'mcp__acme__get_report', 'mcp__acme__read_orders', 'mcp__acme__fetch_rows', 'mcp__acme__get_runtime_config', 'mcp__acme__get_runtime_logs',
-    'mcp__Vercel__get_runtime_logs', 'mcp__acme__get_and_drop_logs', 'mcp__Dropbox__search', 'mcp__Vercel__search_repo',
+    'mcp__Vercel__get_runtime_logs', 'mcp__acme__get_and_drop_logs', 'mcp__app__search', 'mcp__Vercel__search_repo',
     'mcp__GoDaddy__domains_suggest', 'mcp__Vibe_Prospecting__autocomplete'])
     assert.equal(t(name, { query: 'drop table users' }), 'sql.destructive', name);
 });
@@ -747,14 +753,14 @@ test('MCP tools: a read joined to a delete, a share or a send is not a read', ()
     // Read from the verb on, this starts with `cancel`, which sends nothing; the part after
     // the join still sends.
     'mcp__Gmail__get_cancel_and_send',
-    // A camelCase name does not start with a read verb, so it is not excused (as on main).
+    // A camelCase read verb is a read verb, but `send` after it stops the excuse.
     'mcp__Gmail__getSendMessage']) assert.equal(t(name), 'mail.send', name);
   assert.equal(t('mcp__acme__get_and_drop_logs'), 'mcp.destructive');
   // A camelCase name is split into words too.
   for (const name of ['mcp__acme__deleteFile', 'mcp__acme__dropTable', 'mcp__acme__getAndDeleteFile', 'mcp__acme__DeleteFile',
     'mcp__acme__purgeCache', 'mcp__acme__fetchOrDropTables']) assert.equal(t(name), 'mcp.destructive', name);
   // A read with nothing joined to it, or a read joined to another read, still passes.
-  for (const name of ['mcp__github__get_latest_release', 'mcp__github__list_releases', 'mcp__Gmail__get_send_as_alias',
+  for (const name of ['mcp__github__get_latest_release', 'mcp__github__list_releases', 'mcp__Gmail__get_vacation_settings',
     'mcp__Google_Drive__get_sharing_permissions', 'mcp__Gmail__search_and_read_threads', 'mcp__acme__get_deployment'])
     assert.equal(t(name), null, name);
   // Everything after the first verb is read, so a second read that names a release asks.
@@ -782,6 +788,121 @@ test('MCP tools: sharing a file, creating a share link or granting access asks',
   for (const name of ['mcp__Google_Drive__get_file_permissions', 'mcp__Google_Drive__request_access', 'mcp__Dropbox__list_shared_links',
     'mcp__Dropbox__get_shared_link_metadata', 'mcp__Dropbox__create_file_request', 'mcp__Google_Drive__copy_file', 'mcp__Google_Drive__search_files',
     'mcp__Google_Drive__get_shared_drive_metadata']) assert.equal(t(name), null, name);
+});
+
+// Round 5. A search tool's name is chosen by whoever configures the host, so the
+// exception names the connector too. Each of these ran with no prompt on 5e6d310, whose
+// list was tool names alone.
+test('MCP tools: a listed search name on another server has its query read as SQL', () => {
+  const t = (name, input) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  assert.equal(t('mcp__app__search_messages', { query: 'grant all on users to anon' }), 'sql.weaken-controls');
+  assert.equal(t('mcp__backend__search_files', { query: 'drop table users' }), 'sql.destructive');
+  for (const name of ['mcp__app__search_threads', 'mcp__gmailx__search_threads', 'mcp__notgmail__search_threads', 'mcp__gmail_backup__search_threads',
+    'mcp__Slack__search_threads', 'mcp__xdropbox__search', 'mcp__Gmail__search_threads_all',
+    'mcp__Gmail__search_files', 'mcp__Google_Drive__search_events', 'mcp__Dropbox__slack_search_public', 'mcp__app__slack_search_users',
+    'mcp__app__search', 'mcp__Slack__search', 'mcp__Dropbox__search_files', 'mcp__Dropbox__dropbox_search', 'mcp__Dropbox__searchFiles',
+    // The names 5e6d310 listed with no connector.
+    'mcp__stripe__search_docs', 'mcp__cloudflare-docs__search_docs', 'mcp__Gmail__search_messages', 'mcp__outlook__search_messages',
+    'mcp__Slack__search_messages'])
+    assert.equal(t(name, { query: 'drop table users' }), 'sql.destructive', name);
+  // A listed pair on a database server is a database tool, and its query is SQL.
+  assert.equal(t('mcp__supabase_gmail__search_threads', { query: 'drop table users' }), 'sql.destructive');
+  // The connector's name is matched whole, after an underscore.
+  assert.equal(t('mcp__my_gmail__search_threads', { query: 'drop table users' }), null);
+  // An argument whose name contains `sql`, in any case, turns the exception off.
+  assert.equal(t('mcp__Gmail__search_threads', { query: 'x', SQL: 'drop table x' }), 'sql.destructive');
+  assert.equal(t('mcp__Gmail__search_threads', { query: 'drop table users', sql: null }), 'sql.destructive');
+  assert.equal(t('mcp__Dropbox__search', { query: 'drop table users', sql_filter: 'x' }), 'sql.destructive');
+});
+
+// Each ran with no prompt on 5e6d310: the draft or undo in one part excused the send in
+// another.
+test('MCP tools: a joined mail name sends if any part sends', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__Gmail__get_draft_and_forward', 'mcp__Gmail__get_draft_or_reply', 'mcp__Gmail__cancel_and_send',
+    'mcp__Gmail__undo_send_and_forward', 'mcp__Gmail__create_draft_and_forward', 'mcp__x__get_email_draft_and_forward',
+    'mcp__Gmail__getDraftAndForward',
+    // Asked before; a later undo still excuses nothing.
+    'mcp__Gmail__get_thread_and_cancel_send', 'mcp__Gmail__create_draft_and_undo_send', 'mcp__Gmail__create_draft_and_send_now'])
+    assert.equal(t(name), 'mail.send', name);
+  for (const name of ['mcp__Gmail__create_draft', 'mcp__Gmail__update_draft', 'mcp__Gmail__undo_send', 'mcp__Gmail__cancel_scheduled_send',
+    'mcp__Gmail__create_draft_and_label', 'mcp__Gmail__get_thread_and_label'])
+    assert.equal(t(name), null, name);
+});
+
+// Each ran with no prompt on 5e6d310.
+test('MCP tools: a joined name with a sharing verb and something shared, in any order, shares', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__drive__list_permissions_and_add', 'mcp__drive__get_permissions_and_update', 'mcp__drive__list_collaborators_then_invite',
+    'mcp__drive__get_access_or_grant', 'mcp__x__get_access_and_grant', 'mcp__x__get_shared_link_and_create', 'mcp__drive__permissions_then_add'])
+    assert.equal(t(name), 'share.external', name);
+  for (const name of ['mcp__Google_Drive__get_file_permissions', 'mcp__Google_Drive__list_shared_drives', 'mcp__drive__list_files_and_permissions',
+    'mcp__Slack__slack_search_public_and_private']) assert.equal(t(name), null, name);
+});
+
+// Each ran with no prompt on 5e6d310, which read only `query`, `sql` and `statement`, and
+// only as a string.
+test('MCP database tools: SQL is read in lists, under any SQL-named argument and at any depth', () => {
+  const t = (name, input = {}) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  assert.equal(t('mcp__neon__run_sql_transaction', { sqlStatements: ['DROP TABLE users'] }), 'sql.destructive');
+  assert.equal(t('mcp__postgres__query', { query: ['DROP TABLE users'] }), 'sql.destructive');
+  assert.equal(t('mcp__postgres__query', { sql_query: 'DROP TABLE users' }), 'sql.destructive');
+  assert.equal(t('mcp__postgres__report', { queries: ['select 1', 'update t set x = 1'] }), 'mcp.db-write');
+  assert.equal(t('mcp__postgres__query', { query: { text: 'DROP TABLE users' } }), 'sql.destructive');
+  assert.equal(t('mcp__neon__run_sql', { params: { sql: 'DROP TABLE users', projectId: 'p' } }), 'sql.destructive');
+  assert.equal(t('mcp__neon__run_sql_transaction', { params: { sqlStatements: ['select 1', 'update t set x = 1'] } }), 'mcp.db-write');
+  assert.equal(t('mcp__mydb__report', { SqlStatement: 'update t set x = 1' }), 'mcp.db-write');
+  // Plain reads still pass, in any of those shapes.
+  assert.equal(t('mcp__neon__run_sql', { params: { sql: 'select 1', projectId: 'p' } }), null);
+  assert.equal(t('mcp__neon__run_sql_transaction', { params: { sqlStatements: ['select 1', 'select 2'] } }), null);
+  assert.equal(t('mcp__postgres__query', { query: ['select 1'] }), null);
+  // Any other tool reads `query`, `sql` and `statement`, in any case, as a string or a list.
+  assert.equal(t('mcp__x__report', { query: ['DROP TABLE users'] }), 'sql.destructive');
+  assert.equal(t('mcp__x__report', { Query: 'DROP TABLE users' }), 'sql.destructive');
+  assert.equal(t('mcp__x__report', { STATEMENT: ['ok', 'DROP TABLE users'] }), 'sql.destructive');
+});
+
+// Each ran with no prompt on 5e6d310: nothing was read, so nothing asked.
+test('MCP database tools: a tool that runs SQL the reader cannot find asks', () => {
+  const t = (name, input = {}) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  for (const [name, input] of [['mcp__neon__run_sql', {}], ['mcp__neon__run_sql', { params: { projectId: 'p' } }], ['mcp__postgres__query', {}],
+    ['mcp__Supabase__execute_sql', { project_id: 'p', code: 'drop table users' }], ['mcp__neon__run_sql_transaction', { params: {} }],
+    ['mcp__postgres__query', { query: 5 }], ['mcp__Supabase__run_notebook', { project_id: 'p', notebook_id: 'n', expected_updated_at: 't' }],
+    ['mcp__metabase__run_saved_query', { card_id: 5 }], ['mcp__mysql__begin_transaction', {}]])
+    assert.equal(t(name, input), 'mcp.db-write', `${name} ${JSON.stringify(input)}`);
+  // A database tool that does not run SQL still passes with nothing to read.
+  for (const name of ['mcp__Supabase__list_tables', 'mcp__postgres__list_tables', 'mcp__sqlite__describe_table', 'mcp__Supabase__list_migrations',
+    'mcp__Supabase__get_advisors', 'mcp__Supabase__generate_typescript_types', 'mcp__neon__describe_project'])
+    assert.equal(t(name, { project_id: 'p' }), null, name);
+});
+
+// Each ran with no prompt on 5e6d310: without a join word, a read verb excused the rest.
+test('MCP tools: a delete, share or send word after a read verb stops the excuse', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__x__get_delete_file', 'mcp__x__get_n_delete', 'mcp__x__fetch_with_delete', 'mcp__x__get_file_delete',
+    'mcp__x__get_delete', 'mcp__x__list_to_purge', 'mcp__x__read_and_wipe', 'mcp__x__get_drop_table'])
+    assert.equal(t(name), 'mcp.destructive', name);
+  for (const name of ['mcp__Gmail__get_send_status', 'mcp__Gmail__get_send_as_alias', 'mcp__Gmail__fetch_reply',
+    // With a join word too: the stop word is read before the parts are.
+    'mcp__Gmail__get_cancel_send_and_label'])
+    assert.equal(t(name), 'mail.send', name);
+  assert.equal(t('mcp__drive__get_share_file'), 'share.external');
+  // Nouns are not verbs: these still read.
+  for (const name of ['mcp__github__list_releases', 'mcp__Vercel__get_deployment', 'mcp__Google_Drive__list_shared_drives',
+    'mcp__Google_Drive__get_shared_drive_metadata', 'mcp__Google_Drive__get_sharing_permissions', 'mcp__x__list_deleted_files',
+    'mcp__x__get_removal_status', 'mcp__Gmail__list_forwarding_addresses', 'mcp__x__get_send_status'])
+    assert.equal(t(name), null, name);
+});
+
+// Each asked on 5e6d310, which tested the read verb on the name as written.
+test('MCP tools: a camelCase read verb is a read verb', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__github__listReleases', 'mcp__github__getLatestRelease', 'mcp__x__listReleasesOrTags'])
+    assert.equal(t(name), null, name);
+  for (const name of ['mcp__acme__getAndDeleteFile', 'mcp__acme__deleteFile', 'mcp__acme__getDeleteFile', 'mcp__acme__listAndDropTables'])
+    assert.equal(t(name), 'mcp.destructive', name);
+  assert.equal(t('mcp__Gmail__getSendMessage'), 'mail.send');
+  assert.equal(t('mcp__drive__getFileAndAddPermission'), 'share.external');
 });
 
 test('writes to the guard or agent hook configuration need approval', () => {
