@@ -43,7 +43,7 @@ instead of a teardown.
 | `fs.rm-root` | **deny** | `rm -rf /`, `rm -rf ~`, `sudo bash -c "rm -rf /usr"` |
 | `disk.format` | **deny** | `mkfs.ext4 /dev/sda1`, `dd of=/dev/nvme0n1` |
 | `fs.rm-broad` | ask | `rm -rf .`, `rm -rf .git`, `rm -rf ~/projects/app`, `find . -delete` (not `rm -rf node_modules`, not `find . -name '*.pyc' -delete`) |
-| `sql.destructive` | ask | `DROP TABLE`, `TRUNCATE`, `DELETE FROM x` with no `WHERE`, `DROP COLUMN`, `FLUSHALL`, `db.dropDatabase()` — in `psql -c`, heredocs, pipes, or an MCP tool's `sql` (any tool), `query` (any tool but the searches named under `mcp.db-write`) or `statement` (any tool, unless it is plainly a sentence on a tool that is not a database tool) |
+| `sql.destructive` | ask | `DROP TABLE`, `TRUNCATE`, `DELETE FROM x` with no `WHERE`, `DROP COLUMN`, `FLUSHALL`, `db.dropDatabase()` — in `psql -c`, heredocs, pipes, or an MCP tool's `sql`, `query` or `statement` (any tool; only the `query` of the search tools listed below is not read) |
 | `db.reset` | ask | `supabase db reset`, `prisma migrate reset`, `dropdb`, `rails db:drop`, `manage.py flush` |
 | `iac.destroy` | ask | `terraform destroy`, `tofu apply -destroy`, `pulumi destroy`, `cdk destroy` |
 | `k8s.delete` | ask | `kubectl delete`, `kubectl drain`, `--replicas=0`, `helm uninstall` |
@@ -55,10 +55,10 @@ instead of a teardown.
 | `git.remote-delete` | ask | `git push --delete`, `git push origin :branch` |
 | `git.discard-work` | ask | `git reset --hard`, `git clean -f`, `git branch -D`, `git checkout -- .`, `git filter-repo` |
 | `deploy.release` | ask | `vercel --prod`, `fly deploy`, `railway up`, `terraform apply`, `npm publish`, `gh release create`, `supabase db push`, `wrangler deploy` |
-| `mcp.destructive` | ask | any MCP tool named like `delete_*`, `*_drop`, `reset_*`, `deploy_*`, `publish_*`. A read verb first excuses the name (`list_releases`) unless it joins a second action to the read with `and`, `or`, `then` or `plus` (`get_or_delete_file`); the same holds for `share.external` and `mail.send` |
-| `mcp.db-write` | ask | SQL sent through a database MCP tool that is not plainly a read (`UPDATE api_keys SET scopes = …`, `INSERT INTO` a policy table, a CTE that deletes, `SELECT set_config(…)`, `SELECT net.http_post(…)`, a schema-qualified RPC, reading `vault.decrypted_secrets`, with or without quoted names), applying a migration, or pausing, restoring or merging a database project or branch. The SQL is read the way Postgres, MySQL, SQL Server, SQLite, Snowflake and BigQuery each read it, and the way 0.2.11 read it, and passes only if it is a read under all of them; a backslash in quotes or an unterminated quote or comment asks. `SELECT`, `EXPLAIN`, `SHOW` and catalog reads pass. `query` is SQL on every tool except: a documentation search (`search_docs`, on any server); on a server that is not a database, a tool whose name (after the server's own name) starts or ends with a search verb and has no other word that runs or changes anything (`search_threads`, `domains_suggest`, not `find_and_reset`), or that reads logs (`get_runtime_logs`); and any tool on a mail, file, chat, docs or work-tracking server (Gmail, Drive, Slack, Notion, Linear, ...) that is not a database tool. Any tool on a database server, and any tool that runs a query (`run_saved_query`), is a database tool. `statement` is SQL unless it is plainly a sentence ("User can log in") on a tool that is not a database tool. A tool named `get_or_apply_migration` writes: a read verb first excuses a name only when no write verb follows |
+| `mcp.destructive` | ask | any MCP tool named like `delete_*`, `*_drop`, `reset_*`, `deploy_*`, `publish_*`, camelCase included (`deleteFile`). A read verb first excuses the name (`list_releases`) unless it joins a second action to the read with `and`, `or`, `then` or `plus`; then everything after the read verb is checked (`get_or_delete_file`, `get_email_and_send`). The same holds for `share.external` and `mail.send` |
+| `mcp.db-write` | ask | SQL sent through a database MCP tool that is not plainly a read (`UPDATE api_keys SET scopes = …`, `INSERT INTO` a policy table, a CTE that deletes, `SELECT set_config(…)`, `SELECT net.http_post(…)`, a schema-qualified RPC, reading `vault.decrypted_secrets`, with or without quoted names), applying a migration, or pausing, restoring or merging a database project or branch. The SQL is read the way Postgres, MySQL, SQL Server, SQLite, Snowflake and BigQuery each read it, and the way 0.2.11 read it, and passes only if it is a read under all of them; a backslash in quotes or an unterminated quote or comment asks. `SELECT`, `EXPLAIN`, `SHOW` and catalog reads pass. `query`, `sql` and `statement` are read as SQL on every tool, except the `query` of the search tools listed below. Any tool on a database server, and any tool that runs a query (`run_saved_query`), is a database tool. A tool named `get_or_apply_migration` writes: a read verb first excuses a name only when no write verb follows |
 | `sql.weaken-controls` | ask | SQL that switches off the database's own protections, anywhere: `DISABLE ROW LEVEL SECURITY`, `DISABLE TRIGGER`, `session_replication_role = replica`, `GRANT … TO anon`/`authenticated`/`PUBLIC`, `BYPASSRLS` or `SUPERUSER` roles, `CREATE POLICY … USING (true)` |
-| `mcp.secret-set` | ask | an MCP tool that creates, sets, edits or rotates a secret, credential or password (`create_edge_function_secret`, `set_repository_secret`); one-word compounds (`adminpassword`, `webhooksecret`, `deploykey`, `signingkey`); a key, token, environment or set of variables (`create_restricted_key`, `create_token`, `set_env`, Vercel's `create_project_env`) unless the name says it is a Redis, KV or cache key, a translation key, a keyboard shortcut, a design token or Figma variable, or a Conda env, with no credential word (`api`, `access`, `rotate`, ...) and no environment variable in it; a single variable when the name says credential, CI, pipeline, workspace, repository, project or environment, or the server is a deployment, CI or secrets platform (GitLab's `create_variable`, Terraform Cloud's `create_workspace_variable`). Getting, listing or filtering passes (`get_project_env`, `filter_project_envs`), but not `get_or_create_api_key`: a read verb first excuses a name only when no write verb follows |
+| `mcp.secret-set` | ask | an MCP tool that creates, sets, edits or rotates a secret, credential or password (`create_edge_function_secret`, `set_repository_secret`); one-word compounds (`adminpassword`, `webhooksecret`, `deploykey`, `signingkey`); a key, token, environment or set of variables (`create_restricted_key`, `create_token`, `set_env`, Vercel's `create_project_env`), whatever else the name says: a Redis key, a design token, a Conda env and a lookup key (`update_issue_by_key`) ask too; a single variable when the name says credential, CI, pipeline, workspace, repository, project or environment, or the server is a deployment, CI or secrets platform (GitLab's `create_variable`, Terraform Cloud's `create_workspace_variable`). Getting, listing or filtering passes (`get_project_env`, `filter_project_envs`), but not `get_or_create_api_key`: a read verb first excuses a name only when no write verb follows |
 | `share.external` | ask | an MCP tool that shares a file or folder, creates a share link or grants access (`share_file`, `create_shared_link`, `add_permission`, `add_collaborator`) |
 | `mail.send` | ask | an MCP mail tool that sends, replies or forwards (`mcp__Gmail__send_message`, `send_draft`, `outlook__send_mail`), or turns on auto-forwarding or an auto-reply; `sendmail`, `mail board` or `mail -s … to@x` (any recipient, including a local user or alias), `aws ses send-email`, `curl` to the Gmail, Microsoft Graph, SendGrid, Mailgun, Postmark, Resend (only a plain `curl` read of it passes) or SES send endpoint, `smtplib`/`nodemailer` sends (not `create_draft`, `update_draft`, reading or searching mail) |
 | `guard.self-edit` | ask | the agent editing `.atlasent/hooks.json` or `.claude/settings.json` |
@@ -71,6 +71,33 @@ flagged; `echo "DROP TABLE x" | psql` is.
 To see what it would do with any command, from a checkout of this repository:
 `node packages/agent-hooks/cli.mjs check "<command>"`. (The npm package
 `@atlasent/agent-hooks` is not published yet; the plugin installs straight from GitHub.)
+
+### Search tools whose `query` is not SQL
+
+0.2.12 asks more often than 0.2.11. The guard only asks a person, so an unnecessary
+prompt costs a click and a missed one can cost a database. `query`, `sql` and
+`statement` are read as SQL on every MCP tool, and the only exception is the `query` of
+these exact tool names:
+
+| Tool | Why its `query` is not SQL |
+|---|---|
+| `search_docs` | documentation search: the query is words to look up |
+| `search_threads` | Gmail thread search: the query is Gmail search syntax (`from:`, `has:`, `newer_than:`) |
+| `search_messages` | mail or chat message search: the query is the provider's search syntax |
+| `search_files` | Google Drive file search: the query is Drive query syntax (`title contains 'x'`) |
+| `search_events` | Google Calendar event search: the query is free text |
+
+A name matches only as a whole, ignoring case, after `mcp__<server>__`: one more word,
+another verb, another spelling or the server's name in front (`search_threads_and_delete`,
+`searchThreads`, `gmail_search_threads`) is a different tool. The exception never applies
+to a database tool (any tool on a database server, or one that runs a query) or when the
+tool is also given `sql`, and it covers `query` only. Other searches ask when their query
+is not plainly a read, Dropbox's `search` included.
+
+Why only exact names: earlier drafts of 0.2.12 told searches apart by pattern (a search
+verb in the name, a mail or docs server, a `statement` that reads like a sentence, a key
+that is a Redis or translation key), and every pattern let a write through. A tool is
+added to this list only by name, with a reason, once it is known to take search text.
 
 ## When nobody is watching
 
@@ -127,13 +154,10 @@ Be clear-eyed about this; a guard that overclaims is worse than none.
 - **Database coverage reads the SQL text.** Only a statement that is plainly a read passes,
   but a plain-looking `SELECT my_function()` that writes, with no schema prefix, is not
   seen. SQL under any key other than `query`, `sql` or `statement` is judged by the tool's
-  name only, and so is a search-named tool's `query` (`find_records`) on a server not
-  named for a database, and any `query` on a mail, file, chat or docs server. In the
-  other direction, a search on a server not named for the service
-  (`gmail_search_messages` on a `workspace` server), a search on a database server
-  (`neon__search`), a ticket whose `statement` is not plainly a sentence ("Drop-down menu
-  overlaps", or any sentence naming a write such as "Update the users table"), and SQL
-  whose comment contains an apostrophe (`select 1 -- it's`, MySQL `# it's`, Snowflake
+  name only, and so is the `query` of the listed search tools. In the other direction it
+  asks often: a search not on the list (Dropbox's `search`, a listed name on a database
+  server), a ticket's problem statement ("User can log in"), and SQL whose comment
+  contains an apostrophe (`select 1 -- it's`, MySQL `# it's`, Snowflake
   `// it's`) ask: the apostrophe opens a string in a database that does not read that
   comment, so the text is not plainly a read everywhere. The connector's own credential is
   the real boundary: a session that should only read production should hold a read-only

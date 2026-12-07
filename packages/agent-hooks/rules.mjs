@@ -176,18 +176,23 @@ const MCP_DESTRUCTIVE = /(^|[_\-.])(delete|drop|destroy|remove|truncate|purge|te
 // noun follows the verb.
 const MCP_READ_VERB = /^(list|get|read|search|describe|fetch|view|show|query|find|count|check|preview|diff|dry[_-]?run)([_\-.]|$)/i;
 // A read verb first excuses a name unless the name joins a second action to the read
-// that the rule would catch on its own: `get_or_delete_file`, `fetch_and_share_file`,
-// `get_and_send_message`.
+// (`get_or_delete_file`, `fetch_and_share_file`, `get_email_and_send`). Then the rule
+// reads the whole name after the read verb, and each part after a join word, so a word
+// before the join (`email`) still counts.
 const JOIN_WORD = new Set(['and', 'or', 'then', 'plus']);
 function onlyReads(server, tool, rule) {
   if (!MCP_READ_VERB.test(tool)) return false;
   const w = nameWords(tool);
-  const j = w.findIndex(x => JOIN_WORD.has(x));
-  return j === -1 || !rule(`mcp__${server}__${w.slice(j + 1).join('_')}`);
+  if (!w.some(x => JOIN_WORD.has(x))) return true;
+  const caught = part => part.length > 0 && rule(`mcp__${server}__${part.join('_')}`);
+  return !caught(w.slice(1)) && !w.some((x, j) => JOIN_WORD.has(x) && caught(w.slice(j + 1)));
 }
+// The name is matched as written and split into words, so camelCase names (`deleteFile`,
+// `getAndDeleteFile`) match too.
 function mcpDestructive(name) {
   const m = /^mcp__(.+?)__(.+)$/.exec(name);
-  return !!m && !onlyReads(m[1], m[2], mcpDestructive) && MCP_DESTRUCTIVE.test(m[2]);
+  return !!m && !onlyReads(m[1], m[2], mcpDestructive)
+    && (MCP_DESTRUCTIVE.test(m[2]) || MCP_DESTRUCTIVE.test(nameWords(m[2]).join('_')));
 }
 const CONFIG_PATH = /(^|[\/\\])(\.atlasent[\/\\](hooks|credentials|pending)\.json|\.claude[\/\\]settings(\.local)?\.json|\.cursor[\/\\]hooks\.json)$/;
 
@@ -438,99 +443,53 @@ const SQL_WEAKEN = [
 
 // Words that say a server or a tool is a database. Any word containing `sql` does too
 // (`mssql`, `libsql`, `cloudsql`, `execute_sql`), and so does any word ending in `db`
-// (`mydb`, `duckdb`, `surrealdb`). `warehouse` and `materialize` are not on the list: they
-// are ordinary words, and an inventory tool (`import_warehouse_stock`) is not a database.
+// (`mydb`, `duckdb`, `surrealdb`).
 const DB_WORD = new Set(['supabase', 'neon', 'neondb', 'planetscale', 'postgres', 'postgresql', 'pg', 'mysql', 'mariadb', 'sqlite', 'turso', 'xata',
   'cockroach', 'cockroachdb', 'db', 'database', 'databases', 'sql', 'bigquery', 'snowflake', 'clickhouse', 'mongo', 'mongodb', 'redis', 'upstash',
   'dynamodb', 'd1', 'prisma', 'convex', 'firestore', 'firebase',
   'duckdb', 'motherduck', 'redshift', 'athena', 'trino', 'presto', 'databricks', 'spanner', 'alloydb', 'timescale', 'timescaledb', 'tidb',
   'singlestore', 'yugabyte', 'yugabytedb', 'cassandra', 'scylla', 'scylladb', 'cosmosdb', 'influxdb', 'questdb', 'surrealdb', 'couchdb',
-  'couchbase', 'arangodb', 'neo4j', 'cypher', 'memgraph', 'hasura', 'postgrest', 'pglite', 'dolt', 'risingwave', 'starrocks',
-  'teradata', 'vertica', 'firebolt', 'greenplum', 'citus', 'rds']);
+  'couchbase', 'arangodb', 'neo4j', 'cypher', 'memgraph', 'hasura', 'postgrest', 'pglite', 'dolt', 'materialize', 'risingwave', 'starrocks',
+  'teradata', 'vertica', 'firebolt', 'greenplum', 'citus', 'rds', 'warehouse']);
 const MIGRATION_WORD = new Set(['migrate', 'migration', 'migrations']);
 const dbWord = w => DB_WORD.has(w) || w.includes('sql') || w.endsWith('db');
-// A tool named for nothing but running SQL: `query`, `execute`, `run_query`, `execute_sql`.
-const RUNS_SQL_WORD = new Set(['query', 'queries', 'execute', 'exec', 'run', 'sql', 'raw', 'statement', 'statements']);
+// A tool that runs a query is a database tool on any server (`run_saved_query`).
 const RUN_WORD = new Set(['run', 'execute', 'exec']);
-// The same database test the name-based check below uses.
 function databaseTool(server, tool) {
   const words = nameWords(tool);
   return nameWords(server).some(dbWord) || words.some(w => dbWord(w) || MIGRATION_WORD.has(w))
-    || (words.some(w => RUN_WORD.has(w)) && words.some(w => w === 'query' || w === 'queries'))
-    || (words.length > 0 && words.every(w => RUNS_SQL_WORD.has(w)));
+    || (words.some(w => RUN_WORD.has(w)) && words.some(w => w === 'query' || w === 'queries'));
 }
 // What changes a hosted database project rather than reading it: applying a migration,
 // pausing or restoring the project, merging or promoting a branch into production.
 const DB_CHANGE_WORD = new Set(['apply', 'migrate', 'migration', 'pause', 'restore', 'merge', 'rebase', 'promote', 'failover', 'upgrade', 'import']);
 
-// Gmail, Drive, Slack and every search tool take a `query` too, and reading "from:bob
-// invoice" as SQL made every search wait for a person. Which tools hold SQL cannot be
-// told from the server's name (the reference Postgres server's tool is just `query`, and
-// people name servers what they like), so `query` is SQL on every tool except these:
-//  - a documentation search (`search_docs`), on any server;
-//  - on a server that is not a database, a tool that plainly searches: after the
-//    server's own name, its name starts or ends with a search verb (`search_threads`,
-//    `domains_suggest`) and every other word is a plain noun, not a verb that runs or
-//    changes anything (`find_and_reset` is not a search); or one that reads logs
-//    (`get_runtime_logs`);
-//  - any tool on a mail, file, chat, docs or work-tracking server that is not a database
-//    tool (`run_saved_query` is one on any server).
-// Code hosts are not on the list: their servers can send raw GraphQL, which never passes
-// as a read.
-const SEARCH_VERB = new Set(['search', 'find', 'lookup', 'list', 'browse', 'autocomplete', 'suggest']);
-const DOC_WORD = new Set(['docs', 'doc', 'documentation']);
-const LOG_READ_VERB = new Set(['get', 'list', 'search', 'fetch', 'read', 'tail']);
-const LOG_WORD = new Set(['log', 'logs']);
-// Words that do something. The search exemption needs every other word in the name to
-// be none of these. `DESTRUCTIVE_VERB` is what `mcp.destructive` matches.
-const DESTRUCTIVE_VERB = ['delete', 'drop', 'destroy', 'remove', 'truncate', 'purge', 'terminate', 'wipe', 'reset', 'erase', 'revoke', 'deploy',
-  'publish', 'release', 'rollback', 'force'];
-const ACTION_WORD = new Set([...DESTRUCTIVE_VERB, ...RUNS_SQL_WORD, 'insert', 'update', 'upsert', 'set', 'put', 'write', 'edit', 'modify', 'alter',
-  'replace', 'create', 'merge', 'patch', 'save', 'store', 'apply', 'import', 'grant', 'restore', 'archive', 'move', 'rename', 'sync', 'add', 'copy',
-  'load', 'call', 'migrate', 'pause', 'rebase', 'promote', 'failover', 'upgrade', 'rotate', 'generate', 'mint', 'issue', 'new', 'activate',
-  'regenerate', 'roll', 'renew', 'push', 'upload', 'change', 'register', 'attach', 'send', 'share']);
-const NON_DB_SERVICE = new Set(['gmail', 'mail', 'email', 'outlook', 'drive', 'gdrive', 'onedrive', 'sharepoint', 'dropbox', 'box', 'slack',
-  'discord', 'teams', 'notion', 'linear', 'jira', 'confluence', 'atlassian', 'calendar', 'gcal', 'docs', 'gdocs', 'slides', 'figma', 'asana',
-  'trello', 'clickup', 'todoist', 'zendesk', 'intercom']);
-function queryIsSql(server, tool) {
-  const sw = nameWords(server);
-  const tw = nameWords(tool);
-  // Many servers prefix their own name (`slack_search_public`, `twilio__search`).
-  let k = 0;
-  while (k < tw.length - 1 && sw.includes(tw[k])) k++;
-  const rest = tw.slice(k);
-  if (rest.includes('search') && rest.some(w => DOC_WORD.has(w)) && rest.every(w => w === 'search' || DOC_WORD.has(w) || sw.includes(w))) return false;
-  if (databaseTool(server, tool)) return true;
-  const plain = w => !ACTION_WORD.has(w);
-  if ((SEARCH_VERB.has(rest[0]) || SEARCH_VERB.has(rest[rest.length - 1])) && rest.every(w => SEARCH_VERB.has(w) || plain(w))) return false;
-  if (rest.length > 1 && LOG_READ_VERB.has(rest[0]) && LOG_WORD.has(rest[rest.length - 1]) && rest.slice(1).every(plain)) return false;
-  return !sw.some(w => NON_DB_SERVICE.has(w));
-}
-// `statement` is also a plain-language field (a Linear issue's problem statement). It is
-// SQL on a database tool; elsewhere it is SQL unless it is plainly a sentence: three or
-// more words of letters, the first capitalised and none in capitals, one of them an
-// English word SQL never uses (`can`, `the`, `should`), and none a word that writes or
-// destroys. Anything with digits, operators, brackets, quotes, dots, underscores or
-// comments is read as SQL.
-const PROSE_SHAPE = /^[A-Z][a-z]+(?: [A-Za-z][a-z]*(?:'[a-z]+)?){2,}[.!?]?$/;
-const PROSE_WORD = new Set(['the', 'can', 'cannot', 'should', 'must', 'will', 'would', 'could', 'does', 'it', 'its', 'they', 'we', 'our', 'my',
-  'your', 'their', 'this', 'these', 'those', 'because', 'but', 'was', 'were', 'has', 'been', 'he', 'she', 'his', 'her', 'them', 'me']);
-// Redis commands read as words too: `Del the key` deletes the keys `the` and `key`.
-const PROSE_VETO = /\b(drop|delete|remove|truncate|detach|attach|rename|kill|shutdown|flush\w*|purge|destroy|wipe|erase|restore|import|export|install|uninstall|optimize|repair|handler|unset|del|unlink|expire|persist|getdel|hdel|hset|srem|zrem|lrem|ltrim|eval|evalsha|script|config|migrate|move)\b/i;
-function plainProse(text) {
-  const s = text.trim();
-  if (!PROSE_SHAPE.test(s) || SQL_WRITE_WORD.test(s) || PROSE_VETO.test(s)) return false;
-  return s.toLowerCase().replace(/[.!?]$/, '').split(' ').some(w => PROSE_WORD.has(w));
-}
+// `query`, `sql` and `statement` are read as SQL on every tool. Which tools hold SQL
+// cannot be told from their names (the reference Postgres server's tool is just `query`,
+// and people name servers and tools what they like), and every attempt to tell searches
+// apart by pattern let a write through. So the only exception is this list of exact tool
+// names, matched without regard to case on everything after `mcp__<server>__`. Each is a
+// well-known search whose `query` is search text in the provider's own syntax. A name
+// with one more word, or another verb, is not on the list. The exception never applies
+// to a database tool (which includes every tool on a database server) or when the tool
+// is also given `sql`, and it covers `query` only.
+const SEARCH_QUERY_TOOL = new Map([
+  ['search_docs', 'documentation search: the query is words to look up'],
+  ['search_threads', 'Gmail thread search: the query is Gmail search syntax (from:, has:, newer_than:)'],
+  ['search_messages', 'mail or chat message search: the query is the provider\'s search syntax'],
+  ['search_files', 'Google Drive file search: the query is Drive query syntax (title contains \'x\')'],
+  ['search_events', 'Google Calendar event search: the query is free text'],
+]);
+export const SEARCH_QUERY_TOOLS = [...SEARCH_QUERY_TOOL.keys()];
 const toolParts = name => { const m = /^mcp__(.+?)__(.+)$/.exec(name); return m ? [m[1], m[2]] : ['', name]; };
+const searchQueryOnly = (server, tool, input) => server !== '' && SEARCH_QUERY_TOOL.has(tool.toLowerCase())
+  && !databaseTool(server, tool) && !('sql' in input);
+const SQL_INPUT_KEYS = ['query', 'sql', 'statement'];
 function sqlInputOf(name, input) {
   if (input === null || typeof input !== 'object') return [];
   const [server, tool] = toolParts(String(name ?? ''));
-  const out = [];
-  if (typeof input.sql === 'string') out.push(input.sql);
-  if (typeof input.query === 'string' && queryIsSql(server, tool)) out.push(input.query);
-  if (typeof input.statement === 'string' && (databaseTool(server, tool) || !plainProse(input.statement))) out.push(input.statement);
-  return out;
+  const search = searchQueryOnly(server, tool, input);
+  return SQL_INPUT_KEYS.filter(k => typeof input[k] === 'string' && !(k === 'query' && search)).map(k => input[k]);
 }
 // A name that starts with a read verb only looks, unless a verb that changes something
 // appears anywhere in it: `get_or_apply_migration`, `fetch_and_rotate_token`.
@@ -546,27 +505,13 @@ function mcpDbWrite(name, input) {
 
 // Setting a secret, a key, a token or an environment variable replaces a credential the
 // system will trust: a webhook secret the attacker knows, a key that points elsewhere.
-// These nouns, and one-word compounds ending in them (`adminpassword`,
-// `webhooksecret`), are a credential whatever else the name says. `bypass` is a
-// deployment-protection bypass secret.
+// These nouns, and one-word compounds ending in them (`adminpassword`, `webhooksecret`,
+// `deploykey`), are a credential whatever else the name says: a Redis key or a design
+// token asks too. `bypass` is a deployment-protection bypass secret.
 const SECRET_NOUN = new Set(['secret', 'secrets', 'credential', 'credentials', 'password', 'passwords', 'passphrase', 'dotenv', 'envvar', 'envvars',
-  'apikey', 'apikeys', 'accesstoken', 'accesstokens', 'authtoken', 'authtokens', 'privatekey', 'sshkey', 'sshkeys', 'clientsecret', 'bypass']);
-const SECRET_NOUN_END = /.(secret|secrets|credential|credentials|password|passwords)$/;
-// A key, a token, an environment or a set of variables is a credential too
-// (`create_restricted_key`, `create_token`, `set_env`, `create_signingkey`), unless the
-// name says it is one of these other things: a Redis, KV or cache key, a translation
-// key, a keyboard shortcut, a design token or Figma variable, a Conda env. A credential
-// word anywhere in the name overrides that (`redis__set_api_key`), and so does an
-// environment variable (`conda__create_env_var`).
-const KEY_NOUN = new Set(['key', 'keys', 'token', 'tokens', 'env', 'envs', 'environment', 'environments', 'vars', 'variables']);
-const KEY_NOUN_END = /.(key|keys|token|tokens)$/;
-const nounKind = x => (/keys?$/.test(x) ? 'key' : /tokens?$/.test(x) ? 'token' : /^env/.test(x) ? 'env' : 'var');
-const OTHER_MEANING = new Map([
-  ...['redis', 'kv', 'cache', 'i18n', 'l10n', 'locale', 'locales', 'localization', 'translation', 'translations', 'lokalise', 'crowdin',
-    'hotkey', 'hotkeys', 'keyboard', 'shortcut', 'shortcuts', 'keybinding', 'keybindings'].map(w => [w, ['key']]),
-  ...['figma', 'design'].map(w => [w, ['token', 'var']]),
-  ['conda', ['env']],
-]);
+  'apikey', 'apikeys', 'accesstoken', 'accesstokens', 'authtoken', 'authtokens', 'privatekey', 'sshkey', 'sshkeys', 'clientsecret', 'bypass',
+  'key', 'keys', 'token', 'tokens', 'env', 'envs', 'environment', 'environments', 'vars', 'variables']);
+const SECRET_NOUN_END = /.(secret|secrets|credential|credentials|password|passwords|key|keys|token|tokens)$/;
 const CREDENTIAL_CONTEXT = new Set(['api', 'access', 'auth', 'oauth', 'sdk', 'signing', 'deploy', 'deployment', 'ci', 'secret', 'secrets', 'project',
   'kms', 'ssh', 'gpg', 'pgp', 'encryption', 'webhook', 'client', 'bot', 'refresh', 'service', 'personal', 'bearer', 'jwt',
   // Only credentials are rotated, rolled, regenerated or minted.
@@ -582,23 +527,10 @@ const SECRET_PLATFORM = new Set(['vercel', 'netlify', 'railway', 'render', 'hero
   'harness', 'devops', 'azure', 'vault', '1password', 'onepassword', 'bitwarden']);
 const WRITE_VERB = new Set(['create', 'set', 'update', 'put', 'add', 'upsert', 'rotate', 'edit', 'write', 'store', 'replace', 'save', 'import', 'generate',
   'mint', 'issue', 'new', 'patch', 'activate', 'regenerate', 'roll', 'renew', 'sync', 'push', 'upload', 'change', 'register', 'attach']);
-// A `key` that is a lookup or a schema key, not a credential: `update_issue_by_key`,
-// `add_foreign_key`. Any name that also says `api` still counts.
-const NOT_A_SECRET_KEY = new Set(['by', 'foreign', 'primary', 'partition', 'sort', 'cache', 'idempotency']);
 function namesSecret(server, w) {
   const all = nameWords(server).concat(w);
-  const credential = all.some(x => CREDENTIAL_CONTEXT.has(x));
-  // An environment variable is one whatever the server: `conda__create_env_var`.
-  const envVar = w.some(x => ['env', 'envs', 'environment', 'environments'].includes(x)) && w.some(x => ['var', 'vars', 'variable', 'variables'].includes(x));
-  const otherMeaning = x => !credential && !envVar && all.some(y => OTHER_MEANING.get(y)?.includes(nounKind(x)));
-  return w.some((x, k) => {
-    if (SECRET_NOUN.has(x) || SECRET_NOUN_END.test(x)) return true;
-    // A one-word compound says what it is (`deploykey`, `signingkey`); only a hotkey is not one.
-    if (KEY_NOUN_END.test(x) && !KEY_NOUN.has(x)) return !OTHER_MEANING.has(x);
-    if (KEY_NOUN.has(x)) return !otherMeaning(x) && !((x === 'key' || x === 'keys') && NOT_A_SECRET_KEY.has(w[k - 1]) && !w.includes('api'));
-    if (x === 'variable' || x === 'var') return !otherMeaning(x) && (credential || all.some(y => SECRET_PLATFORM.has(y) || VAR_CONTEXT.has(y)));
-    return false;
-  });
+  return w.some(x => SECRET_NOUN.has(x) || SECRET_NOUN_END.test(x)
+    || ((x === 'variable' || x === 'var') && all.some(y => CREDENTIAL_CONTEXT.has(y) || SECRET_PLATFORM.has(y) || VAR_CONTEXT.has(y))));
 }
 // A write verb anywhere in the name counts, even after a read verb: `get_or_create_api_key`
 // and `fetch_and_rotate_token` write.
@@ -880,7 +812,7 @@ export function classify(action, policy = { rules: {}, custom: [] }) {
   } else if (action.kind === 'tool') {
     // SQL passed to a database MCP tool is still SQL. Its rules go first, so when both
     // match, the report names what the statement does (drops a table, disables RLS)
-    // rather than only that it writes. A search tool's `query` is not SQL.
+    // rather than only that it writes. A listed search tool's `query` is not SQL.
     const sql = sqlInputOf(action.name, action.input).join('\n');
     if (sql) for (const r of RULES) if (r.sql && r.text(sql, [['sql']])) add(r.id, r.effect, r.description);
     for (const r of RULES) if (r.tool && r.tool(String(action.name ?? ''), action.input ?? {})) add(r.id, r.effect, r.description);

@@ -579,38 +579,47 @@ stable and will not change without a major version bump.
 - 0.2.7: the plugin and marketplace descriptions, and the top of the README,
   now state that Node.js 18 or later is required. Behavior is unchanged.
 - 0.2.12:
-  - A search tool's `query` is no longer read as SQL. Every Gmail, Drive and
-    Slack search waited for a person, and one for "drop table notes" was
-    reported as dropping a table. `query` is still SQL on every other tool,
-    whatever the server is called (`mcp__app__query`, `mcp__hex__execute`).
-    It is skipped only for a documentation search (`search_docs`); on a server
-    that is not a database, for a tool whose name starts or ends with a search
-    verb and has no other word that runs or changes anything, or that reads
-    logs (`get_runtime_logs`); and for a mail, file, chat, docs or
-    work-tracking server's tools that are not database tools. Any tool on a
-    database server, and any tool that runs a query (`run_saved_query`), still
-    has its `query` read. `sql` is SQL on any tool; `statement` too, unless it
-    is plainly a sentence on a tool that is not a database tool, so a ticket's
-    problem statement ("User can log in") no longer asks.
+  - 0.2.12 asks more often than 0.2.11. The guard only asks a person, so an
+    unnecessary prompt costs a click and a missed one can cost a database.
+    Every change below asks in more cases, except one list of exact names.
+  - `query`, `sql` and `statement` are read as SQL on every MCP tool, as in
+    0.2.11, whatever the server is called (`mcp__app__query`,
+    `mcp__hex__execute`). The only exception is the `query` of these exact tool
+    names, which are well-known searches whose query is search text:
+    `search_docs` (documentation search), `search_threads` (Gmail search
+    syntax), `search_messages` (mail or chat search syntax), `search_files`
+    (Drive query syntax) and `search_events` (Calendar free text). A name
+    matches only as a whole, ignoring case, after `mcp__<server>__`; one more
+    word, another verb or the server's name in front is a different tool. It
+    never applies to a database tool (any tool on a database server, or one
+    that runs a query) or when the tool is also given `sql`. Loosening is by
+    exact name only because every pattern tried in development (search verbs,
+    mail and docs servers, sentence-like statements, other meanings of a key or
+    token) let a write through.
   - A quoted name no longer hides what it names: `"vault"."decrypted_secrets"`,
     `"set_config"(…)`, `"pg_terminate_backend"(…)` and `` `sleep`(…) `` passed as
     plain reads. The SQL is now read as Postgres, MySQL, SQL Server, SQLite,
     Snowflake and BigQuery each read it, and as 0.2.11 read it, and passes only
     if it is a read under all of them, so comment and quote syntax one database
     ignores cannot hide a write from the check.
+  - More names mean a database: `warehouse`, `materialize`, `rds`, `spanner`,
+    `cassandra`, `cypher` and others, any word ending in `db` or containing
+    `sql`, and any tool that runs a query (`run_saved_query`).
   - Creating or editing an environment variable, key or token asks
     (`create_project_env`, `edit_project_env`, `create_sdk_key`,
-    `create_edge_config_token`, `create_restricted_key`, `set_env`), and so do
-    one-word compounds (`adminpassword`, `deploykey`) and a CI or
+    `create_edge_config_token`, `create_restricted_key`, `set_env`), whatever
+    else the name says (a Redis key, a design token, `update_issue_by_key`), and
+    so do one-word compounds (`adminpassword`, `deploykey`) and a CI or
     infrastructure variable (GitLab, Terraform Cloud, Bitbucket); these passed
-    before. A Redis or KV key, a translation key, a keyboard shortcut, a design
-    token or Figma variable and a Conda env do not ask unless the name also
-    says credential.
+    before.
   - A read verb at the start of a name excuses it only when no write verb
     follows: `get_or_create_api_key`, `fetch_and_rotate_token` and
     `get_or_apply_migration` ask. For deleting, sharing and sending, a read verb
-    excuses the name unless a second action is joined to it:
-    `get_or_delete_file`, `fetch_and_share_file` and `get_and_send_message` ask.
+    excuses the name unless a second action is joined to it, and then the whole
+    name after the read verb is checked: `get_or_delete_file`,
+    `fetch_and_share_file`, `get_and_send_message` and `get_email_and_send`
+    ask. CamelCase names are split into words, so `deleteFile`, `dropTable` and
+    `getAndDeleteFile` ask.
 
 ### `@atlasent/mcp-gate` — Unreleased
 
