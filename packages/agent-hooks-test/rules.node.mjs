@@ -405,17 +405,64 @@ test('MCP tools: a search tool\'s query is not SQL, whatever it says', () => {
   for (const name of SEARCH_TOOLS) for (const query of SEARCH_TEXT) assert.deepEqual(hits(name, { query }), [], `${name} ${query}`);
 });
 
-// A search tool on a database server searches too. Both asked on 0.2.11 and on d68db9b.
-test('MCP tools: a search tool on a database server: its query is not SQL, its sql is', () => {
+// A documentation search searches, on a database server too. It asked on 0.2.11 and on
+// d68db9b.
+test('MCP tools: a documentation search\'s query is not SQL, its sql is', () => {
   const hits = (name, input) => classify({ kind: 'tool', name, input }).map(h => h.id);
   assert.deepEqual(hits('mcp__Supabase__search_docs', { query: 'how to drop a table' }), []);
-  assert.deepEqual(hits('mcp__neon__search', { query: 'branches' }), []);
-  assert.deepEqual(hits('mcp__neon__search', { query: 'drop table users' }), []);
-  // Also when the tool name starts with the server's own name.
-  assert.deepEqual(hits('mcp__neon__neon_search_branches', { query: 'drop table users' }), []);
-  // Unless the name says it runs SQL.
-  assert.deepEqual(hits('mcp__neon__run_sql_search', { query: 'drop table users' }), ['sql.destructive', 'mcp.db-write']);
-  assert.equal(decisionOf(classify({ kind: 'tool', name: 'mcp__neon__search', input: { sql: 'drop table users' } })).rule?.id, 'sql.destructive');
+  assert.deepEqual(hits('mcp__Supabase__search_docs', { query: 'drop table users' }), []);
+  assert.deepEqual(hits('mcp__neon__search_documentation', { query: 'drop table users' }), []);
+  assert.deepEqual(hits('mcp__neon__neon_search_docs', { query: 'drop table users' }), []);
+  // Nothing else in the name: a docs search that also names something else is not one.
+  for (const name of ['mcp__supabase__search_docs_tables', 'mcp__neon__search_docs_and_rows', 'mcp__neon__search_table_docs'])
+    assert.notDeepEqual(hits(name, { query: 'drop table users' }), [], name);
+  assert.equal(decisionOf(classify({ kind: 'tool', name: 'mcp__Supabase__search_docs', input: { sql: 'drop table users' } })).rule?.id, 'sql.destructive');
+});
+
+// Any other tool on a database server can run what it is given. Each ran with no prompt
+// on e7ad06d.
+test('MCP tools: on a database server, a search tool\'s query is SQL', () => {
+  const t = (name, input) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  assert.equal(t('mcp__neon__search', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__neon__neon_search_branches', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__postgres__list_rows', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__supabase__search', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__mysql__find', { query: 'update users set admin=1' }), 'mcp.db-write');
+  // A plain read still passes.
+  assert.equal(t('mcp__neon__search', { query: 'select 1' }), null);
+});
+
+// A tool that runs a saved query is a database tool on any server. Both ran with no
+// prompt on e7ad06d.
+test('MCP tools: a tool that runs a query reads it as SQL on any server', () => {
+  const t = (name, input) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  assert.equal(t('mcp__drive__run_saved_query', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__Vercel__run_saved_query', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__Gmail__execute_query', { query: 'drop table users' }), 'sql.destructive');
+});
+
+// A search verb excuses the name only when every other word is a plain noun. Each ran
+// with no prompt on e7ad06d.
+test('MCP tools: a search name that also acts is not a search', () => {
+  const t = (name, input) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  const hits = (name, input) => classify({ kind: 'tool', name, input }).map(h => h.id);
+  assert.ok(hits('mcp__app__find_and_reset', { query: 'UPDATE users SET admin = true' }).includes('mcp.db-write'));
+  assert.equal(t('mcp__app__search_and_merge', { query: 'MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE' }), 'mcp.db-write');
+  assert.equal(t('mcp__app__lookup_and_patch', { query: 'update users set admin = true' }), 'mcp.db-write');
+  for (const verb of ['archive', 'restore', 'move', 'rename', 'sync', 'copy', 'load', 'call', 'grant', 'revoke', 'import', 'apply', 'save', 'store', 'add',
+    'reset', 'merge', 'patch', 'create', 'set', 'update', 'put', 'upsert', 'rotate', 'edit', 'write', 'replace', 'generate', 'mint', 'issue', 'new',
+    'activate', 'regenerate', 'roll', 'renew', 'push', 'upload', 'change', 'register', 'attach', 'migrate', 'pause', 'rebase', 'promote', 'failover',
+    'upgrade', 'delete', 'drop', 'destroy', 'remove', 'truncate', 'purge', 'terminate', 'wipe', 'erase', 'deploy', 'publish', 'release',
+    'rollback', 'force', 'insert', 'modify', 'alter', 'run', 'execute', 'exec'])
+    assert.ok(hits(`mcp__app__search_and_${verb}`, { query: 'update users set admin = true' }).includes('mcp.db-write'), verb);
+  // Plain nouns, conjunctions included, still search, also after the server's own name.
+  assert.equal(t('mcp__Slack__slack_search_public_and_private', { query: 'update t set x = 1' }), null);
+  assert.equal(t('mcp__app__search_orders_by_customer', { query: 'drop table users' }), null);
+  assert.equal(t('mcp__acme__acme_search_orders', { query: 'drop table users' }), null);
+  // Reading something other than logs is not searching.
+  for (const name of ['mcp__acme__get_report', 'mcp__acme__read_orders', 'mcp__acme__fetch_rows', 'mcp__acme__get_runtime_config'])
+    assert.equal(t(name, { query: 'drop table users' }), 'sql.destructive', name);
+  assert.equal(t('mcp__acme__get_runtime_logs', { query: 'drop table users' }), null);
 });
 
 // Servers are named whatever their user likes, and the reference Postgres server's tool is
@@ -464,7 +511,7 @@ test('MCP database tools still have their query read as SQL', () => {
   assert.equal(t('mcp__acme__report', { sql: 'update t set x = 1' }), 'mcp.db-write');
 });
 
-test('MCP tools: a statement is SQL on a database tool or when it starts as SQL does', () => {
+test('MCP tools: a statement is SQL unless it is plainly a sentence', () => {
   const t = (name, input) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
   // A Linear issue's problem statement asked on 0.2.11 and on d68db9b.
   for (const statement of ['User can log in', 'Checkout fails when the cart is empty', 'Login button does nothing'])
@@ -474,6 +521,26 @@ test('MCP tools: a statement is SQL on a database tool or when it starts as SQL 
     assert.notEqual(t('mcp__linear__create_issue', { title: 't', statement }), null, statement);
   // On a database tool, any statement is read.
   assert.equal(t('mcp__postgres__run', { statement: 'User can log in' }), 'mcp.db-write');
+  // Each of these ran with no prompt on e7ad06d, which read a statement as SQL only when it
+  // started with a SQL keyword. Postgres nests block comments; the last two are Cypher and
+  // Snowflake.
+  for (const statement of [';drop table users', 'IF 1=1 DROP TABLE users', '/* /* */ x */ drop table users', 'MATCH (n) DETACH DELETE n',
+    'REMOVE @mystage', 'Drop table users', 'Drop the users table', 'Rename table users to old users', 'Kill the session now', 'Del the key',
+    'Flushall the cache now', 'Select the secrets from vault.decrypted_secrets', 'Users can see their orders; drop table users',
+    'The users table should be emptied with truncate', 'Update the users table', 'User can set their role', 'Stop replica', 'Start slave',
+    'CHANGE REPLICATION SOURCE TO it', 'User cannot', 'The',
+    // MariaDB runs these; with no English word in them they are not prose.
+    'Stop all slaves', 'Start all slaves'])
+    assert.notEqual(t('mcp__acme__report', { statement }), null, statement);
+  assert.equal(t('mcp__graph__write_cypher', { statement: 'MATCH (n) DETACH DELETE n' }), 'mcp.db-write');
+});
+
+// 0.2.11 read `/*!` as text and `$$` after a non-ASCII letter as a dollar quote, so it
+// asked on these. No dialect reading runs a write in them, but 0.2.11's reading is kept
+// as one more that must agree, so nothing it stopped passes now.
+test('SQL read check: what 0.2.11 did not read as a plain read still is not one', () => {
+  for (const sql of ['select 1 #/*!50000 update t set x = 1*/', "select é$$Eq'1set_config$$public;q'", ' /*!*/ '])
+    assert.equal(sqlIsPlainRead(sql), false, sql);
 });
 
 // A quoted name is still the name. The first six were plain reads on 0.2.11: the quotes
@@ -582,7 +649,7 @@ test('MCP tools: a key, token, env or variable that is not a credential does not
   const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
   // Each asked on d68db9b.
   for (const name of ['mcp__redis__set_key', 'mcp__cloudflare__kv_put_key', 'mcp__lokalise__create_keys', 'mcp__figma__create_variables',
-    'mcp__conda__create_env', 'mcp__keyboard__add_hotkey', 'mcp__figma__update_design_tokens', 'mcp__claude-code-remote__create_environment'])
+    'mcp__conda__create_env', 'mcp__keyboard__add_hotkey', 'mcp__figma__update_design_tokens'])
     assert.equal(t(name), null, name);
   // With a credential word or on a deployment, CI or secrets platform they ask.
   for (const name of ['mcp__redis__set_api_key', 'mcp__cloudflare__create_api_token', 'mcp__x__rotate_key', 'mcp__aws__kms_create_key',
@@ -591,6 +658,61 @@ test('MCP tools: a key, token, env or variable that is not a credential does not
   assert.equal(t('mcp__vercel__update_project_by_key'), null);
   for (const name of ['mcp__netlify__put_cache_token', 'mcp__x__set_partition_token_sdk', 'mcp__vercel__update_by_token'])
     assert.equal(t(name), 'mcp.secret-set', name);
+});
+
+// Each ran with no prompt on e7ad06d.
+test('MCP tools: a one-word secret, password, key or token compound asks', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__x__set_adminpassword', 'mcp__x__update_webhooksecret', 'mcp__x__create_signingkey', 'mcp__x__create_deploykey',
+    'mcp__x__add_dbcredentials', 'mcp__redis__set_adminpassword'])
+    assert.equal(t(name), 'mcp.secret-set', name);
+});
+
+// A key, token or environment is a credential unless the name says it is something else.
+// Each ran with no prompt on e7ad06d.
+test('MCP tools: a key, token or env with no other meaning asks', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  for (const name of ['mcp__stripe__create_restricted_key', 'mcp__cloudflare__create_token', 'mcp__openai__create_key', 'mcp__supabase__set_env',
+    'mcp__kubernetes__set_env', 'mcp__claude-code-remote__create_environment', 'mcp__postman__create_environment', 'mcp__x__set_vars'])
+    assert.equal(t(name), 'mcp.secret-set', name);
+  // A credential word overrides the other meaning.
+  for (const name of ['mcp__redis__set_api_key', 'mcp__figma__create_access_token', 'mcp__conda__create_env_secret', 'mcp__redis__rotate_key',
+    'mcp__lokalise__regenerate_keys', 'mcp__figma__roll_tokens', 'mcp__conda__mint_env', 'mcp__conda__create_env_var', 'mcp__lokalise__create_deploykey',
+    // An environment variable is one even where each word alone has another meaning.
+    'mcp__figma__conda_set_env_variables'])
+    assert.equal(t(name), 'mcp.secret-set', name);
+  // Each other meaning covers only its own noun: a Redis token, a cache token, a Figma key
+  // and a Conda token are still credentials.
+  for (const name of ['mcp__redis__create_token', 'mcp__netlify__put_cache_token', 'mcp__figma__create_key', 'mcp__conda__create_token',
+    'mcp__lokalise__create_token'])
+    assert.equal(t(name), 'mcp.secret-set', name);
+});
+
+// Database names that are not ordinary words. Each ran with no prompt on e7ad06d.
+test('MCP tools: every database name d68db9b knew is still a database', () => {
+  const t = (name, input = {}) => decisionOf(classify({ kind: 'tool', name, input })).rule?.id ?? null;
+  for (const name of ['mcp__rds__failover_cluster', 'mcp__dolt__merge_branch', 'mcp__spanner__restore_instance', 'mcp__cassandra__import_table',
+    'mcp__athena__import_table', 'mcp__presto__merge_branch'])
+    assert.equal(t(name), 'mcp.db-write', name);
+  assert.equal(t('mcp__graph__write_cypher', { query: 'MATCH (n) DETACH DELETE n' }), 'mcp.db-write');
+  assert.equal(t('mcp__cassandra__search', { query: 'drop table users' }), 'sql.destructive');
+  assert.equal(t('mcp__graph__search_cypher', { query: 'MATCH (n) DETACH DELETE n' }), 'mcp.db-write');
+  assert.equal(t('mcp__graph__import_cypher'), 'mcp.db-write');
+});
+
+// A read verb first does not excuse a second action joined to it. Each ran with no prompt
+// on main, d68db9b and e7ad06d.
+test('MCP tools: a read joined to a delete, a share or a send is not a read', () => {
+  const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
+  assert.equal(t('mcp__drive__get_or_delete_file'), 'mcp.destructive');
+  assert.equal(t('mcp__x__list_then_drop_tables'), 'mcp.destructive');
+  assert.equal(t('mcp__Google_Drive__fetch_and_share_file'), 'share.external');
+  assert.equal(t('mcp__Gmail__get_and_send_message'), 'mail.send');
+  assert.equal(t('mcp__x__get_or_list_or_delete_file'), 'mcp.destructive');
+  // A read with nothing joined to it, or with another read joined, still passes.
+  for (const name of ['mcp__github__get_latest_release', 'mcp__github__list_releases', 'mcp__Gmail__get_send_as_alias',
+    'mcp__Google_Drive__get_sharing_permissions', 'mcp__x__get_or_list_releases', 'mcp__Gmail__search_and_read_threads'])
+    assert.equal(t(name), null, name);
 });
 
 test('MCP tools: an inventory tool is not a database tool', () => {

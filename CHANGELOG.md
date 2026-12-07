@@ -582,29 +582,35 @@ stable and will not change without a major version bump.
   - A search tool's `query` is no longer read as SQL. Every Gmail, Drive and
     Slack search waited for a person, and one for "drop table notes" was
     reported as dropping a table. `query` is still SQL on every other tool,
-    whatever the server is called (`mcp__app__query`, `mcp__hex__execute`): it
-    is skipped only when the tool's name starts or ends with a search verb and
-    says neither that it runs SQL nor that it changes data, or the server is a
-    mail, file, chat, docs or work-tracking service and nothing in the name says
-    database. A search tool on a database server (`search_docs`) searches too.
-    `sql` is SQL on any tool; `statement` on a database tool, or when the text
-    starts as SQL does, so a ticket's problem statement no longer asks.
+    whatever the server is called (`mcp__app__query`, `mcp__hex__execute`).
+    It is skipped only for a documentation search (`search_docs`); on a server
+    that is not a database, for a tool whose name starts or ends with a search
+    verb and has no other word that runs or changes anything, or that reads
+    logs (`get_runtime_logs`); and for a mail, file, chat, docs or
+    work-tracking server's tools that are not database tools. Any tool on a
+    database server, and any tool that runs a query (`run_saved_query`), still
+    has its `query` read. `sql` is SQL on any tool; `statement` too, unless it
+    is plainly a sentence on a tool that is not a database tool, so a ticket's
+    problem statement ("User can log in") no longer asks.
   - A quoted name no longer hides what it names: `"vault"."decrypted_secrets"`,
     `"set_config"(…)`, `"pg_terminate_backend"(…)` and `` `sleep`(…) `` passed as
     plain reads. The SQL is now read as Postgres, MySQL, SQL Server, SQLite,
-    Snowflake and BigQuery each read it, and passes only if it is a read under
-    all of them, so comment and quote syntax one database ignores cannot hide a
-    write from the check.
-  - Creating or editing an environment variable, SDK key or token asks
+    Snowflake and BigQuery each read it, and as 0.2.11 read it, and passes only
+    if it is a read under all of them, so comment and quote syntax one database
+    ignores cannot hide a write from the check.
+  - Creating or editing an environment variable, key or token asks
     (`create_project_env`, `edit_project_env`, `create_sdk_key`,
-    `create_edge_config_token`), and so does a CI or infrastructure variable
-    (GitLab, Terraform Cloud, Bitbucket); these passed before. A key, token,
-    env or variable counts when the name says it is a credential or the server
-    is a deployment, CI or secrets platform, so a Redis `set_key`, a translation
-    key, a Figma variable or a conda env does not ask.
+    `create_edge_config_token`, `create_restricted_key`, `set_env`), and so do
+    one-word compounds (`adminpassword`, `deploykey`) and a CI or
+    infrastructure variable (GitLab, Terraform Cloud, Bitbucket); these passed
+    before. A Redis or KV key, a translation key, a keyboard shortcut, a design
+    token or Figma variable and a Conda env do not ask unless the name also
+    says credential.
   - A read verb at the start of a name excuses it only when no write verb
     follows: `get_or_create_api_key`, `fetch_and_rotate_token` and
-    `get_or_apply_migration` ask.
+    `get_or_apply_migration` ask. For deleting, sharing and sending, a read verb
+    excuses the name unless a second action is joined to it:
+    `get_or_delete_file`, `fetch_and_share_file` and `get_and_send_message` ask.
 
 ### `@atlasent/mcp-gate` — Unreleased
 
