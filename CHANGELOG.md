@@ -578,6 +578,83 @@ stable and will not change without a major version bump.
   - Still not commercially ready until the live staging proof passes.
 - 0.2.7: the plugin and marketplace descriptions, and the top of the README,
   now state that Node.js 18 or later is required. Behavior is unchanged.
+- 0.2.12:
+  - 0.2.12 asks more often than 0.2.11. The guard only asks a person, so an
+    unnecessary prompt costs a click and a missed one can cost a database.
+    Every change below asks in more cases, except one list of exact
+    (connector, tool) pairs.
+  - `query`, `sql` and `statement` are read as SQL on every MCP tool, as in
+    0.2.11, whatever the server is called (`mcp__app__query`,
+    `mcp__hex__execute`), now in any case and as a string or a list of strings.
+    The only exception is the `query` of these exact (connector, tool) pairs,
+    the search tools of real connectors whose query is search text: `gmail`
+    `search_threads`, `google_drive` `search_files`, `google_calendar`
+    `search_events`, `slack` `slack_search_public`,
+    `slack_search_public_and_private`, `slack_search_channels` and
+    `slack_search_users`, and `dropbox` `search`. The tool must match whole,
+    ignoring case; the server's lowercase name must equal the connector's or
+    end in `_` and the connector's (`claude_ai_Gmail`). The server name is
+    chosen by whoever configures the host, so a server someone names `gmail`
+    gets Gmail's exception. The same tool name on another server
+    (`mcp__app__search_messages`, `mcp__backend__search_files`) is read as SQL.
+    It never applies to a database tool (any tool on a database server, or one
+    that runs a query) or when the tool is also given an argument whose name
+    contains `sql`. Loosening is by exact pair only because every pattern tried
+    in development (search verbs, mail and docs servers, sentence-like
+    statements, other meanings of a key or token, tool names without their
+    server) let a write through.
+  - On a database tool, every string under any argument whose name contains
+    `sql`, `query`, `queries` or `statement` is read, at any depth and in lists
+    (`sqlStatements`, `sql_query`, Neon's `params.sql`). A database tool named
+    for running SQL (`query`, `run_sql`, `execute_sql`,
+    `run_sql_transaction`, `run_notebook`) asks when no such argument holds its
+    SQL; `list_tables` and other database reads with nothing to run still
+    pass.
+  - A quoted name no longer hides what it names: `"vault"."decrypted_secrets"`,
+    `"set_config"(…)`, `"pg_terminate_backend"(…)` and `` `sleep`(…) `` passed as
+    plain reads. The SQL is now read as Postgres, MySQL, SQL Server, SQLite,
+    Snowflake and BigQuery each read it, and as 0.2.11 read it, and passes only
+    if it is a read under all of them, so comment and quote syntax one database
+    ignores cannot hide a write from the check.
+  - More names mean a database: `warehouse`, `materialize`, `rds`, `spanner`,
+    `cassandra`, `cypher` and others, any word ending in `db` or containing
+    `sql`, and any tool that runs a query (`run_saved_query`).
+  - Creating or editing an environment variable, key or token asks
+    (`create_project_env`, `edit_project_env`, `create_sdk_key`,
+    `create_edge_config_token`, `create_restricted_key`, `set_env`), whatever
+    else the name says (a Redis key, a design token, `update_issue_by_key`), and
+    so do one-word compounds (`adminpassword`, `deploykey`) and a CI or
+    infrastructure variable (GitLab, Terraform Cloud, Bitbucket); these passed
+    before.
+  - A read verb at the start of a name excuses it only when no write verb
+    follows: `get_or_create_api_key`, `fetch_and_rotate_token` and
+    `get_or_apply_migration` ask. For deleting, sharing and sending, a read verb
+    excuses the name unless a later word deletes, shares or sends (a delete
+    verb such as `delete`, `drop`, `remove`, `purge` or `wipe`, a sharing verb
+    such as `share`, `grant`, `invite` or `add`, or `send`, `reply` or
+    `forward`: `get_delete_file`, `get_n_delete`, `fetch_with_delete`), or a
+    second action is joined to it, and then the
+    whole name after the read verb is checked: `get_or_delete_file`,
+    `fetch_and_share_file`, `get_and_send_message` and `get_email_and_send`
+    ask. Gmail-style reads with a send word after the verb (`list_send_as`,
+    `check_send_quota`, `get_send_status`) now ask too. CamelCase names are
+    split into words, so `deleteFile`, `dropTable` and `getAndDeleteFile` ask.
+  - Only a name as written gets a read verb's excuse, in every rule: the read
+    verb must start the name and be followed by `_`, `-`, `.` or nothing. A
+    camelCase read gets none, because an acronym runs into the join word after
+    it (`getURLAndPublish`), so `listReleases` and `getLatestRelease` ask.
+    Nor does a name with any character outside ASCII, where a look-alike
+    letter hides a join word: `get_ɑnd_publish` passed in 0.2.11.
+  - A tool named only `query`, `sql` or `execute`, in any case, is a database
+    tool on any server, so its SQL is read under any SQL-named argument at any
+    depth (`mcp__prod__query` with `sql: { text: … }` or `statement_text`
+    passed), and it asks when none holds its SQL. The Claude Docs connector's
+    `query` always asks.
+  - A mail name that joins actions sends if any of them sends, so a draft or an
+    undo in one part excuses no other (`get_draft_and_forward`,
+    `cancel_and_send`, `undo_send_and_forward`). A sharing name that joins
+    actions shares when it has a sharing verb and something shared in any order
+    (`list_permissions_and_add`, `get_access_or_grant`).
 
 ### `@atlasent/mcp-gate` — Unreleased
 
