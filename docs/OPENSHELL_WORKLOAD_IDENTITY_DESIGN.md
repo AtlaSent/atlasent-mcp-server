@@ -3,9 +3,9 @@
 Status: **BUILT, 2026-10-06. The founder decided to build both phases.**
 - Phase 1: `packages/openshell-workload-guard`. Live-tested on OpenShell
   0.1.3-pre.4; see "Verification results".
-- Phase 2: atlasent-api#4032, migration `20261551000000`. Not yet applied to
+- Phase 2: runtime #4032, migration `20261551000000`. Not yet applied to
   any environment.
-- Decision record: atlasent-docs CROSS-066.
+- Decision record: AtlaSent's architecture docs CROSS-066.
 
 ## Problem
 
@@ -219,7 +219,7 @@ Found along the way:
   there. The guard checks whatever ID is sent, so this is a usability gap, not
   a hole.
 
-  **Addressed 2026-10-10, opt-in. Run live 2026-10-13 on OpenShell 0.1.3 (Docker driver): `run-guard-bound.sh` PASS, the honest case executed with a verified attestation over the filled body and the forged case never reached the stub (atlasent-api#4281).** The guard takes
+  **Addressed 2026-10-10, opt-in. Run live 2026-10-13 on OpenShell 0.1.3 (Docker driver): `run-guard-bound.sh` PASS, the honest case executed with a verified attestation over the filled body and the forged case never reached the stub (runtime #4281).** The guard takes
   `fill_absent_workload: true`. When the evaluate or verify body has no
   workload at all, the guard adds `{kind: "openshell_sandbox", id: <verified
   sandbox_id>}` and returns the new body (`has_body`). The attestation signs

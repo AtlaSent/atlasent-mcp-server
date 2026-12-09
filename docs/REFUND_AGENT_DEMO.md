@@ -23,13 +23,13 @@ is `finance.payment.authorize` (CANON-000021; policy record POL-USFP-008), so
 the agent asks for exactly that action, with `context.payment_kind: "refund"`.
 
 The demo org runs the **`solo-builder-payment-authorize-gate`** pack, template
-**`self-attested-under-1000`** (atlasent-api `packages/packs`):
+**`self-attested-under-1000`** (the runtime's `packages/packs`):
 
 - no numeric amount → **deny** `AMOUNT_REQUIRED`
 - under $1,000 → **allow** (still evaluated, permitted and evidenced)
 - $1,000 or more → **escalate** `SECOND_APPROVER_REQUIRED`, always
 
-The escalation does not read any approval claim from the caller (atlasent-api
+The escalation does not read any approval claim from the caller (runtime
 #2471). That matters for an agent: an agent that could send `approvals: 2`
 could approve itself. This agent sends no approval claim at all, and a test
 pins that.
@@ -47,7 +47,7 @@ owner, never something the agent or a script does on inferred authority.
 
 1. **Org.** Create the refund demo org in the console (staging first). Note its
    org id.
-2. **Policy.** Seed and activate the pack (from atlasent-api):
+2. **Policy.** Seed and activate the pack (from the runtime repository):
 
    ```sh
    SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
@@ -61,26 +61,26 @@ owner, never something the agent or a script does on inferred authority.
 3. **Key.** Mint an API key for the org with `evaluate:write`,
    `verify:execute` and `approvals:read` (Settings → API keys). It is shown
    once. `approvals:read` is what lets `atlasent_await_approval` poll an
-   escalated refund and claim its permit after Eric approves; without it the
+   escalated refund and claim its permit after the approver approves; without it the
    small refunds go through and every escalated one stops with a refusal.
-4. **Approver (Eric).** See below.
+4. **Approver.** See below.
 5. **Rehearse** with `--simulate`, then one live run on staging before showing
    it to anyone.
 
-## Adding Eric
+## Adding the approver
 
 Members are added only by an org admin in the console. There is no scripted
 invite path: a service-role invite that names an approving admin was rejected
-(atlasent-internal decision ledger, 2026-09-05).
+by design.
 
 1. Sign in as the demo org's owner, with MFA (the invite needs an AAL2 session).
 2. **Seat.** A free org has one seat, so an invite returns
    `SEAT_LIMIT_REACHED` until the org has room (the promo-code route used
    for advisors).
-3. Settings → Team → Invite, Eric's email, role **Operator**. Operator can
+3. Settings → Team → Invite, the approver's email, role **Operator**. Operator can
    approve and reject held requests; Auditor can only watch; only an owner can
    grant Admin.
-4. Eric accepts the email invite, signs in, and sets up MFA.
+4. The approver accepts the email invite, signs in, and sets up MFA.
 5. The approver must be a different person from whoever started the run. That
    is the point of the demo: the agent asks, a distinct human decides.
 
@@ -96,17 +96,17 @@ ATLASENT_ENVIRONMENT=staging \
 npm run demo:refund                       # live
 ```
 
-While RF-1003 waits, Eric opens **Approval queue** in the console, reads the
+While RF-1003 waits, the approver opens **Approval queue** in the console, reads the
 refund (amount, customer, ticket, original payment method) and approves it.
-For RF-1004 (a new bank account, the classic refund-fraud channel) he rejects
-it. The run writes `refund-agent-results-<time>.json` with every outcome; the
+For RF-1004 (a new bank account, the classic refund-fraud channel) they
+reject it. The run writes `refund-agent-results-<time>.json` with every outcome; the
 permit is recorded only as a sha256.
 
 ## What to show in the console afterwards
 
 - **Decisions:** four evaluations of `finance.payment.authorize`, two allow and
   two escalate, each with its signed receipt.
-- **Approval queue / history:** Eric's approval and rejection, by name.
+- **Approval queue / history:** the approver's approval and rejection, by name.
 - **Decisions → Export CSV:** the policy results for the run, for a finance or
   audit reviewer.
 
