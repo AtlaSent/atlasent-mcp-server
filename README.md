@@ -82,6 +82,21 @@ Action proposed
 
 **Evaluation is not execution. A positive Decision is not the Gate. Permit Verification happens before the protected side effect.**
 
+## One product journey: from MCP to the Console
+
+Start without an account using the local demo. When you want your team's authority rather than local rules, [open the AtlaSent Console](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme&utm_campaign=developer_onboarding).
+
+1. Create or join your organization's workspace using its authorized sign-in method.
+2. Select one consequential tool call and a non-production target. Identify the actor, action, target, and material arguments.
+3. Configure the applicable protected action and policy in the Console; have the authorized people review any required approval conditions.
+4. Follow the [remote configuration instructions](#local-vs-remote-mode) with a dedicated, scoped credential. Keep credentials in your local secret store, never in prompts or source control.
+5. Exercise a denied call, a held call when policy requires approval, and an exact permitted call. Verify the permit at the execution boundary and check the native result independently.
+6. Inspect the request, decision, approval where applicable, and available execution evidence in the Console. Record any uncovered execution routes before expanding scope.
+
+The Console is the team operating surface; the MCP packages are integration tools, not a separate organizational workspace. The local demo does not prove hosted connectivity or protection. Access, available features and supported deployment paths depend on the configured tenant and runtime. Start with synthetic data and do not connect production until route-specific acceptance is complete.
+
+If you need assistance choosing the first protected action, [contact the design partner program](https://www.atlasent.io/ai-actions?utm_source=mcp&utm_medium=readme). A design partner inquiry does not grant access or enable enforcement.
+
 ## From discovery to organizational protection
 
 Use the [free toolkit](https://www.atlasent.io/free-tools?utm_source=mcp&utm_medium=readme) to explore the action and approval surfaces before connecting an agent. Start with a harmless local demonstration, then [create an organization workspace](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme) to configure the remote authorization path.
