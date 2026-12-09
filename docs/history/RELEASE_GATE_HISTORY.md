@@ -21,7 +21,7 @@ workflow fix always needs a new version.
 ### The `package.release` gate had no template for this repo until 2026-09-19
 
 Both `publish.yml` and `publish-mcp-registry.yml` call `package.release` against
-runtime prod (`kttccumlnmdtupgbyfue`). Until 2026-09-19 the org's bundle carried
+runtime prod. Until 2026-09-19 the org's bundle carried
 **no template matching this repository at all**, so both gates were
 guaranteed-deny (`No template condition matched`) — the same class of gap
 `atlasent-control-plane` hit twice and documented at length. That is why the
