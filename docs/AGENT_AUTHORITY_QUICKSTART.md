@@ -1,6 +1,6 @@
 # Agent Authority Quickstart
 
-AtlaSent is an execution-time organizational authority service for consequential actions.
+AtlaSent is authorization infrastructure for consequential actions: it decides, at execution time, whether a specific action may run.
 
 > Agents may automate the path to authority. They may not manufacture the authority.
 

@@ -30,7 +30,7 @@ Action Protection is a design partner program. Say that out loud.
 
 ## Prerequisites (one-time setup)
 
-Today the live path runs on **runtime staging** (`lwnqpmnxpeyhpxvastku`). The
+Today the live path runs on **runtime staging** (`<staging-project-ref>`). The
 pieces it needs were proven there (HITL D2/D3, `docs/HOOK_HITL_APPROVAL.md`).
 Production needs founder decisions first; see "Founder actions" below.
 
@@ -61,7 +61,7 @@ Optional: `agent_circuit:write`, so a circuit trip is recorded in the runtime to
 
 ```bash
 export ATLASENT_API_KEY=ask_test_...          # the agent-bound key
-export ATLASENT_BASE_URL=https://lwnqpmnxpeyhpxvastku.supabase.co/functions/v1
+export ATLASENT_BASE_URL=https://<staging-project-ref>.supabase.co/functions/v1
 export ATLASENT_ENVIRONMENT=staging           # required; never defaulted
 export ATLASENT_AI_ACTION_GITHUB_REPO=<owner>/<demo-repo>
 export ATLASENT_AI_ACTION_GITHUB_BRANCH=demo

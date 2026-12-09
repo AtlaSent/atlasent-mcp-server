@@ -62,7 +62,7 @@ as the display name.
   it too. Labels are evidence for the approval UI, never authority.
 - At the execution boundary, a permit or HOLD presented from a different
   `sandbox_id` is refused, even when the name matches.
-- The runtime enforces it too (atlasent-api `v1-verify-permit`, 2026-10-05).
+- The runtime enforces it too (`v1-verify-permit`, 2026-10-05).
   A permit evaluated with `context.workload` must be verified by presenting the
   same `kind` + `id`. That is required-if-bound: presenting nothing is a
   `PERMIT_BINDING_MISMATCH`. `verifyRemote` sends `{ kind, id }`, never the
@@ -83,7 +83,7 @@ as the display name.
   before verify). When neither is present it refuses, never guessing. On the
   Docker driver an operator has to supply the context file, or use
   guard-bound mode (below).
-- **Guard-bound mode (opt-in, added 2026-10-10; run live on OpenShell 0.1.3's Docker driver 2026-10-13, `run-guard-bound.sh` PASS, atlasent-api#4281).** With
+- **Guard-bound mode (opt-in, added 2026-10-10; run live on OpenShell 0.1.3's Docker driver 2026-10-13, `run-guard-bound.sh` PASS, runtime #4281).** With
   `ATLASENT_OPENSHELL_WORKLOAD_BINDING=guard`, a context with no `sandbox_id`
   is accepted. The adapter then sends evaluate and verify with **no**
   `context.workload` (never a label, never a placeholder). The AtlaSent
@@ -100,7 +100,7 @@ as the display name.
 
   **It needs** the guard registered for the AtlaSent endpoints with
   `fill_absent_workload: true`, **and** an API key that requires workload
-  attestation (atlasent-api#4032). The adapter enforces this. In guard-bound
+  attestation (runtime #4032). The adapter enforces this. In guard-bound
   mode it accepts an allow or a hold only when the runtime's evaluate response
   carries `workload_attested: true`. The runtime sends that only when the
   guard's attestation verified against the exact bytes it received. A missing
@@ -109,7 +109,7 @@ as the display name.
   denies, and it records no permit and no HOLD. A real `sandbox_id` and the
   default mode do not need the field. Local mode never attests, so guard-bound
   mode always denies there. The runtime field is additive and was added in
-  atlasent-api (`v1-evaluate`, branch
+  the AtlaSent runtime (`v1-evaluate`, branch
   `claude/openshell-security-regressions-nl26aa`). Until that change is
   deployed, guard-bound mode denies everything, which is the fail-closed
   default.
@@ -123,13 +123,13 @@ as the display name.
 - **The agent can still lie to its own child process. The workload guard closes that.**
   A process inside the sandbox can launch `atlasent-openshell` with a
   different sandbox ID, and on its own the runtime's check
-  (atlasent-api#4010) cannot tell. The workload guard
+  (runtime #4010) cannot tell. The workload guard
   (`packages/openshell-workload-guard`, CROSS-066) closes this. It runs as
   OpenShell supervisor middleware, outside the agent's control, before the
   AtlaSent key is injected. It reads the sandbox from OpenShell's
   gateway-signed token and denies any evaluate or verify naming another
   sandbox. For keys flagged `requires_workload_attestation`, the runtime also
-  requires the guard's signed attestation (atlasent-api#4032). Without the
+  requires the guard's signed attestation (runtime #4032). Without the
   guard, the binding only stops a permit moving between well-behaved
   processes.
 
@@ -392,7 +392,7 @@ the report's `qualifies` is true only then. With `PROBE_PLAINTEXT_MODE=transpare
 CONNECT proxy), a pass never qualifies, but a mislabel is still a valid
 control.
 
-**Recorded control run (2026-10-13, atlasent-api#4281).** OpenShell 0.1.3,
+**Recorded control run (2026-10-13, runtime #4281).** OpenShell 0.1.3,
 Docker driver, transparent mode (the sandbox has no reachable CONNECT proxy
 there). `tls` was reported `https` (correct). `plaintext_tunnel` was reported
 `https`, while the supervisor logged the same request as `http://…`
@@ -408,7 +408,7 @@ those mutations, not coverage.
 
 The founder chose to require a verified workload attestation for **every**
 runtime request naming `kind: "openshell_sandbox"`, not only for flagged
-keys. It is built in atlasent-api behind
+keys. It is built in the AtlaSent runtime behind
 `OPENSHELL_WORKLOAD_ATTESTATION_ENFORCEMENT`, which is **off** until three
 gates close:
 1. the live-kit runs below pass;
@@ -517,7 +517,7 @@ The live runs below each have a single command in
 - Deploying the workload guard
   ([`OPENSHELL_WORKLOAD_IDENTITY_DESIGN.md`](OPENSHELL_WORKLOAD_IDENTITY_DESIGN.md),
   `packages/openshell-workload-guard`). Phase 1 was live-tested on 0.1.3-pre.4.
-  Phase 2 (atlasent-api#4032) is not applied to any environment yet.
+  Phase 2 (runtime #4032) is not applied to any environment yet.
 - Run guard-bound mode live on the Docker driver: no `sandbox_id` in the
   workload, guard with `fill_absent_workload: true`, key with
   `requires_workload_attestation`. Check that the stub receives the filled

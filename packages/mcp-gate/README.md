@@ -22,7 +22,7 @@ From a checkout: `node cli.mjs demo` from this directory. Once the release conta
 ## Existing sandbox console setup
 
 Console setup is live at `/integrations/mcp-gate`
-(Integrations → Set up MCP Gate in your sandbox; shipped in atlasent-console #2345).
+(Integrations → Set up MCP Gate in your sandbox; shipped in console #2345).
 Use your existing sandbox console login and organization. Do not seed another
 demo organization. The page derives its test-key destination from the authenticated
 key bridge's readiness response and downloads secret-free connection and exact-call
@@ -305,7 +305,7 @@ expiry/replay-denial responses, response corruption, changed arguments, disconne
 credential non-inheritance and fresh decisions across two Gate instances. The latter
 uses a simulated central service, not a live sandbox. Live tenant isolation, two-gate
 sandbox proof and live end-to-end approval acceptance remain release gates in issue #76.
-API contract source: `atlasent-api` commit `a76beb0b240349488133e311893da8be89fe3c63`,
+API contract source: the AtlaSent runtime commit `a76beb0b240349488133e311893da8be89fe3c63`,
 `supabase/functions/v1-evaluate/handler.ts` and `v1-verify-permit/handler.ts`.
 
 ## Wait for an existing approval (opt-in)

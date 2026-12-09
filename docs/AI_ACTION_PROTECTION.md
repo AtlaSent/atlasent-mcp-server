@@ -1,8 +1,8 @@
 # AI Action Protection: the MCP execution adapter
 
 Status: reference implementation, 2026-09-30. Product contract:
-atlasent-docs `architecture/ai-action-protection/AI_ACTION_PROTECTION.md`.
-Decision: atlasent-docs `architecture/adr/CROSS-064` (PROPOSED).
+AtlaSent's architecture docs `architecture/ai-action-protection/AI_ACTION_PROTECTION.md`.
+Decision: AtlaSent's architecture docs `architecture/adr/CROSS-064` (PROPOSED).
 
 **Not generally production-ready.** This is the design-partner reference. It
 is not a production claim until the acceptance criteria (DP-1 to DP-12 in the
@@ -136,7 +136,7 @@ session can reset it; no API key can, including the one that recorded it.
   a runtime without the endpoint, the proof's `circuit.runtime_record` says
   `recorded: false` with the reason. The local trip still stops this adapter.
 - The runtime trip covers the whole agent; the target is kept as evidence.
-- This needs atlasent-api migration `20261360000000` and function
+- This needs the AtlaSent runtime migration `20261360000000` and function
   `v1-agent-circuit-trips` on the runtime you target.
 
 ## Proof it works

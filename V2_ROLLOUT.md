@@ -41,11 +41,11 @@
 > Canonical V1 reference: the internal runtime golden-path V1 guide (`golden-path-v1.md`).
 > V1 GA closeout PRs: see the internal umbrella `ROADMAP.md` "V1 GA — what closed" section.
 
-MCP server cut of the internal umbrella v2 rollout. Owns the `v2_mcp_streamable_http` flag in `atlasent-control-plane`. Adds batch / stream / GraphQL tool surfaces and behavior-aware tool gates. Closes the gap noted in `atlasent-docs/plans/atlasent-mcp-server.md` (v0.3 → v1.0).
+MCP server cut of the internal umbrella v2 rollout. Owns the `v2_mcp_streamable_http` flag in the AtlaSent control plane. Adds batch / stream / GraphQL tool surfaces and behavior-aware tool gates. Closes the gap noted in `architecture-docs/plans/atlasent-mcp-server.md` (v0.3 → v1.0).
 
 ## Position
 
-`@atlasent/mcp-server` plugs into MCP hosts (Claude Desktop, Cursor, Claude Code, Copilot, LangChain) and runs the `evaluate → act → verify` loop. Today it speaks the MCP 2024-11-05 stdio + SSE transport and offers 14 tools plus a `deploy_service` demo. v2 ships the **Streamable HTTP transport** (MCP 2025-03-26), wraps the new atlasent-api batch/stream/graphql endpoints, and adds behavior-aware tool gating. Local mode (the in-process rules engine) stays untouched — the v2 surface is remote-only.
+`@atlasent/mcp-server` plugs into MCP hosts (Claude Desktop, Cursor, Claude Code, Copilot, LangChain) and runs the `evaluate → act → verify` loop. Today it speaks the MCP 2024-11-05 stdio + SSE transport and offers 14 tools plus a `deploy_service` demo. v2 ships the **Streamable HTTP transport** (MCP 2025-03-26), wraps the new the AtlaSent runtime batch/stream/graphql endpoints, and adds behavior-aware tool gating. Local mode (the in-process rules engine) stays untouched — the v2 surface is remote-only.
 
 ## v2 deliverables
 
@@ -64,7 +64,7 @@ MCP server cut of the internal umbrella v2 rollout. Owns the `v2_mcp_streamable_
 | ID | Item | Status |
 |---|---|---|
 | C.MCP1 | **Behavior-aware tool gates** — when an upstream MCP host wraps a wellness-app tool, the server auto-attaches `context.user_state` + `context.bvsSnapshot` to `authorize()` via `@atlasent/behavior`; `escalate` decisions surface as a distinct MCP error code so the host can route to human review instead of refusing silently | ✅ done — behavior context enrichment + escalate surface in `src/v2Tools.ts` |
-| C.MCP2 | **Read-only mode extension** — extend `ATLASENT_MCP_READONLY=1` to skip-register the new mutating tools as they land (GraphQL mutations when atlasent-api lifts them off REST, future `atlasent_*` writes) | ✅ done — `atlasent_evaluate_many` + `atlasent_evaluate_stream` added to `READONLY_DISABLED_TOOLS` |
+| C.MCP2 | **Read-only mode extension** — extend `ATLASENT_MCP_READONLY=1` to skip-register the new mutating tools as they land (GraphQL mutations when the AtlaSent runtime lifts them off REST, future `atlasent_*` writes) | ✅ done — `atlasent_evaluate_many` + `atlasent_evaluate_stream` added to `READONLY_DISABLED_TOOLS` |
 | C.MCP3 | **Fail-closed audit** — every Streamable HTTP request produces a `mcp.request` audit event tagged with `session_id`, `transport: "streamable-http"`, `tool_name`; collapses to MCP error envelope on api unreachable | ✅ done — `logAudit()` at every v2 tool entry point in `src/v2Tools.ts` |
 | C.MCP4 | **v1.0 release** — cut `v1.0.0` after C.MCP1–C.MCP3 land + 2.x SDK adopted; npm publish under `@atlasent/mcp-server@1.0.0` | gated on all above |
 
@@ -78,7 +78,7 @@ MCP server cut of the internal umbrella v2 rollout. Owns the `v2_mcp_streamable_
 | `v2_graphql` | B.MCP4 |
 | `v2_behavior_conditioning` | C.MCP1 |
 
-Flags resolve via the same `flagsClient` pattern other repos use, hitting `atlasent-control-plane` on tool-registration. In `local` mode flags are inert — the local engine never speaks v2.
+Flags resolve via the same `flagsClient` pattern other repos use, hitting the AtlaSent control plane on tool-registration. In `local` mode flags are inert — the local engine never speaks v2.
 
 ## Behavior-aware gates (C.MCP1)
 
@@ -102,14 +102,14 @@ The server never reads raw event text — only the same redacted projection that
 ## Cross-repo dependencies
 
 - **atlasent-sdk**: B.SDK11 (npm publish of `@atlasent/sdk@^2`), B.SDK9 (`@atlasent/behavior`)
-- **atlasent-api**: `/v1/evaluate/{batch,stream}`, `/v1/graphql`, signed-permit-token wire shape
-- **atlasent-control-plane**: tenant flags above; the `flagsClient` already drafted in CP PR #6
+- **AtlaSent runtime**: `/v1/evaluate/{batch,stream}`, `/v1/graphql`, signed-permit-token wire shape
+- **AtlaSent control plane**: tenant flags above; the `flagsClient` already drafted in CP PR #6
 - **behavior-insights**: BI2/BI3 (read API + sensitive-category aggregates) — gates C.MCP1
-- **atlasent-docs**: `atlasent-docs/plans/atlasent-mcp-server.md` (v0.3 → v1.0 milestone tracking)
+- **AtlaSent's architecture docs**: `architecture-docs/plans/atlasent-mcp-server.md` (v0.3 → v1.0 milestone tracking)
 
 ## Out of scope for v2
 
-- Mutating GraphQL via `atlasent_graphql_mutation` — gated until atlasent-api lifts mutations off REST (post-Wave-A)
+- Mutating GraphQL via `atlasent_graphql_mutation` — gated until the AtlaSent runtime lifts mutations off REST (post-Wave-A)
 - WebSocket transport — Streamable HTTP supersedes; not pursuing
 - Local-mode behavior conditioning — local engine intentionally has no behavior context; remote-only
 - Multi-tenant API-key rotation UX from inside the server — operator console territory

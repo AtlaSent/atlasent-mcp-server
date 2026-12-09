@@ -4,9 +4,9 @@
 written.** This packet asks for the D6 decision. D6 stays not approved until the
 founder says otherwise.
 
-Scripts: `atlasent-api` `scripts/hitl-default/seed-agent-tool-invoke-hitl.sql`
+Scripts: the runtime's `scripts/hitl-default/seed-agent-tool-invoke-hitl.sql`
 and `rollback-agent-tool-invoke-hitl.sql` (staging only; both refuse to run
-without `-v confirm=lwnqpmnxpeyhpxvastku`).
+without `-v confirm=<staging-project-ref>`).
 
 ## 1. What a new connected account gets today
 
@@ -47,7 +47,7 @@ template plus one change.
 ```
 
 **Why it holds instead of hard-denying.** `agent.tool.invoke` is on the
-lifecycle-escalate allowlist (`atlasent-api`
+lifecycle-escalate allowlist (the AtlaSent runtime
 `_shared/lifecycle-escalate-classes.ts`, founder decision 2026-09-29). With
 `requires_human_approval: true`, a missing approval becomes `escalate` plus an
 approval-queue item, and a verified, bound approval lifts it to `allow` once.
@@ -106,8 +106,8 @@ active rules recorded in `metadata.hitl_default.previous`.
   (`revoke_permits_for_archived_bundle`, the cascade `activate_constraint_bundle`
   runs; `publish_new_bundle_version` alone skips it). They also read the prior
   bundle under the bundle writer's advisory lock. Live on staging: a permit
-  minted under the restored baseline was revoked by the next seed. Found by
-  Copilot review on `atlasent-api#3835`.
+  minted under the restored baseline was revoked by the next seed. Found in
+  review of `runtime #3835`.
 - **Holds raised before a rollback stay pending.** They still need a person, and
   nothing is approved by the rollback. The packet does not propose withdrawing
   them automatically.

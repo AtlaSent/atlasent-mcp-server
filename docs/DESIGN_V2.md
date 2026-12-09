@@ -14,7 +14,7 @@
 ## Breaking Change
 
 v2 removes all direct Supabase calls from tool implementations.
-Every tool now proxies through `atlasent-api` REST endpoints.
+Every tool now proxies through the AtlaSent runtime REST endpoints.
 This is a **major version bump** (v2 config schema).
 
 ## Config Schema Changes

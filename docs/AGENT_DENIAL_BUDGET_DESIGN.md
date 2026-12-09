@@ -19,7 +19,7 @@ Only the runtime sees every evaluation for an agent, so only the runtime can cou
 | Piece | Where | What it does |
 |---|---|---|
 | Key-bound agent | `api_keys.agent_identity_id`, `execution_evaluations.key_agent_identity_id` (CROSS-056) | Every evaluation from an agent-bound key carries the agent, taken from the key, never from the request body |
-| Circuit trip | `agent_circuit_trips`, `v1-agent-circuit-trips` (CROSS-064 G3, atlasent-api#3811) | Append-only record. While unreset, `v1-verify-permit` refuses that agent's permits (fail-closed on an unreadable answer) |
+| Circuit trip | `agent_circuit_trips`, `v1-agent-circuit-trips` (CROSS-064 G3, runtime #3811) | Append-only record. While unreset, `v1-verify-permit` refuses that agent's permits (fail-closed on an unreadable answer) |
 | Reset | `agent_circuit_trip_resets` | Only a signed-in owner/admin person, with a reason, append-only. No API key can reset, including the one that tripped it |
 | Local stop | `CircuitBreaker` (`src/governedAction.ts`), mcp-gate `denialBudget` | Stops one process; unchanged |
 
@@ -167,7 +167,7 @@ Report the results as "resistant to these specific defects", not as coverage.
 
 ## Where it would be built
 
-- **atlasent-api**, one migration:
+- **AtlaSent runtime**, one migration:
   - the `'E5'` condition;
   - if D5 counts unbound keys: `agent_circuit_trips.api_key_id`, `agent_identity_id` nullable, and an exactly-one `CHECK`;
   - the `agent_denial_buckets` counter table (locked per bucket, section 1; a view or count over `execution_evaluations` races and is not an option);
@@ -175,9 +175,9 @@ Report the results as "resistant to these specific defects", not as coverage.
   - the setting-change function that trips buckets already over a tightened budget;
   - the org setting and its audit;
   - a verifier registry entry.
-- **atlasent-api** `v1-evaluate`: reserve before deciding, settle after, issue a permit only after settling, and the early deny.
-- **atlasent-api** `v1-verify-permit`: the bucket read that writes E5 for a spent bucket; a key-scoped trip lookup if D5 counts unbound keys; an action-class trip target if D2 is per effect.
-- **atlasent-console**: show E5 trips beside E2 and E3, plus the org setting.
+- **AtlaSent runtime** `v1-evaluate`: reserve before deciding, settle after, issue a permit only after settling, and the early deny.
+- **AtlaSent runtime** `v1-verify-permit`: the bucket read that writes E5 for a spent bucket; a key-scoped trip lookup if D5 counts unbound keys; an action-class trip target if D2 is per effect.
+- **AtlaSent console**: show E5 trips beside E2 and E3, plus the org setting.
 - **This repo**: surface `AGENT_DENIAL_BUDGET_EXHAUSTED` readably in the gate and the adapters. No new local logic.
 
 No production change follows from this document alone. Each piece ships behind its own PR, staging proof and verifier check.
