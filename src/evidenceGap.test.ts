@@ -714,7 +714,7 @@ describe("flow-style workflows are analyzed, not skipped", () => {
   it("a gate whose inputs are an inline map is recognized and binds the step", () => {
     const r = analyzeWorkflows([{
       path: "a.yml",
-      content: wf("      - { id: gate, uses: atlasent-systems-inc/atlasent-action@v1, with: { action: package.release } }\n      - { if: \"steps.gate.outputs.verified == 'true'\", run: npm publish }\n"),
+      content: wf("      - { id: gate, uses: AtlaSent/atlasent-action@v1, with: { action: package.release } }\n      - { if: \"steps.gate.outputs.verified == 'true'\", run: npm publish }\n"),
     }]);
     assert.deepEqual(r.findings.map((f) => f.status), ["bound"]);
   });
