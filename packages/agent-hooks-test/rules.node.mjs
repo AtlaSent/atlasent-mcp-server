@@ -294,7 +294,7 @@ test('MCP tools: destructive names and destructive SQL arguments', () => {
 
 test('MCP tools: sending email asks, drafting and reading do not', () => {
   const t = name => decisionOf(classify({ kind: 'tool', name, input: {} })).rule?.id ?? null;
-  // The founder incident: the session held a raw Gmail send tool, and "draft this, do
+  // Motivating case: a session held a raw Gmail send tool, and "draft this, do
   // not send" was not a control.
   for (const name of ['mcp__Gmail__send_message', 'mcp__claude_ai_Gmail__send_message', 'mcp__Gmail__reply', 'mcp__Gmail__forward',
     'mcp__gmail__send_draft', 'mcp__gmail__drafts.send', 'mcp__gmail__users_messages_send', 'mcp__gmail__schedule_send',
