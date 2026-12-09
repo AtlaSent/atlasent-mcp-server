@@ -3,7 +3,7 @@
 Status: **passed on runtime staging.** Every case below ran against the live
 staging runtime with the real hook. Production was not touched, and nothing here
 is a production claim. IMPL-026B claim-time reevaluation is on for staging only,
-by founder decision (2026-09-29, scoped acceptance recorded in atlasent-api's
+by founder decision (2026-09-29, scoped acceptance recorded in the AtlaSent runtime's
 IMPL-026B ADR).
 
 Replay: [`scripts/acceptance/d2-hitl-staging/`](../../scripts/acceptance/d2-hitl-staging/)
@@ -12,7 +12,7 @@ committed. The trace redacts tokens, signatures and keys to a short sha256.
 
 ## Setup
 
-- Runtime **staging** only (`lwnqpmnxpeyhpxvastku`). The driver refuses any
+- Runtime **staging** only (`<staging-project-ref>`). The driver refuses any
   other base URL.
 - Hook: `packages/agent-hooks` with this branch's call-budget fix, driven
   in-process through `decide()` with Claude Code's PreToolUse payload
@@ -71,8 +71,8 @@ verified permit.
 
 | # | Defect | Fix |
 |---|---|---|
-| 1 | The idempotent replay of a held evaluate lost `approval_request_id`, orphaning a real approval after a client timeout. It also replayed an envelope-promoted hold as `allow`, and raced the approval insert | atlasent-api#3790 (merged, deployed to staging) |
-| 2 | The idempotent replay omitted admitted `source_provenance`, so a retrying hook bound verify to the digest instead of the sealed hash (fails closed) | atlasent-api#3802 (open) |
+| 1 | The idempotent replay of a held evaluate lost `approval_request_id`, orphaning a real approval after a client timeout. It also replayed an envelope-promoted hold as `allow`, and raced the approval insert | runtime #3790 (merged, deployed to staging) |
+| 2 | The idempotent replay omitted admitted `source_provenance`, so a retrying hook bound verify to the digest instead of the sealed hash (fails closed) | runtime #3802 (open) |
 | 3 | The hook's 6 s per-call cap aborted a ~7 s claim-time reevaluation after the permit was minted, burning the approval | This PR: evaluate and claim-permit get 15 s, overall budget 25 s |
 | 4 | Verified-actor classes can't mint at resolve time (`ACTOR_UNVERIFIED`) | IMPL-026B claim-time reevaluation, accepted for staging only (founder, 2026-09-29) and set by a declared `deploy-staging.yml` step |
 | 5 | Fixture: the agent had no recorded owner, so the sealer refused (`agent_owner_required`, correct) | Owner recorded on the staging fixture |

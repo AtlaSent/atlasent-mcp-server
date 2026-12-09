@@ -20,7 +20,7 @@ Every failure denies. With `on_error: fail_closed` (OpenShell's default), a
 guard that is down blocks the traffic too.
 
 Design: [`docs/OPENSHELL_WORKLOAD_IDENTITY_DESIGN.md`](../../docs/OPENSHELL_WORKLOAD_IDENTITY_DESIGN.md).
-Decision record: atlasent-docs CROSS-066. Runtime side: atlasent-api
+Decision record: AtlaSent's architecture docs CROSS-066. Runtime side: the AtlaSent runtime
 `docs/runbooks/OPENSHELL_WORKLOAD_ATTESTATION.md`.
 
 Requires Node.js 20 or later and OpenShell 0.1.3-pre.4 or later. Not
@@ -44,7 +44,7 @@ published to npm. Run it from this folder (`npm ci`).
    openssl genpkey -algorithm ed25519 -out attest.pem
    ```
 
-   Register its public key with AtlaSent (see the atlasent-api runbook)
+   Register its public key with AtlaSent (see the AtlaSent runtime runbook)
    before flagging any API key.
 
 4. **Config** (`guard.json`):

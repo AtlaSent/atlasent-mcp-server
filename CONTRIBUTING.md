@@ -63,7 +63,7 @@ if (decision.decision !== "allow") {
 These keep the project trustworthy as a security component. PRs that break them can't be merged, so please ask in an issue if one is in your way.
 
 1. **Fail closed.** Any error in authorization or verification must end in `deny` / `valid: false`. The protected action never runs on an error path.
-2. **Don't invent wire shapes.** Requests and responses to the hosted API mirror `atlasent-api`'s `v1-evaluate` and `v1-verify-permit` handlers. If you need a new field, open an RFC issue first.
+2. **Don't invent wire shapes.** Requests and responses to the hosted API mirror the AtlaSent runtime's `v1-evaluate` and `v1-verify-permit` handlers. If you need a new field, open an RFC issue first.
 3. **Keep local mode working without credentials.** `npm test` and `npm run demo` must pass offline.
 4. **Read env vars at call time,** not at module load, so tests and hosts can switch configuration without a restart.
 5. **10-second timeout** on every outbound `fetch`.

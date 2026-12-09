@@ -9,7 +9,7 @@ It is the developer entry point to AtlaSent **AI Action Protection**, which Ente
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 [![Glama MCP server](https://glama.ai/mcp/servers/Atlasent/atlasent-mcp-server/badge)](https://glama.ai/mcp/servers/Atlasent/atlasent-mcp-server)
 
-**AtlaSent is security and organizational authority infrastructure for consequential actions by people, software, and AI.**
+**AtlaSent is authorization infrastructure for consequential actions.** Start with production changes ([Production Change Protection](https://www.atlasent.io/production-change?utm_source=mcp&utm_medium=readme)), then extend the same controls to AI agents.
 
 ## Try the gate locally
 
@@ -25,7 +25,7 @@ To use the MCP server in Claude, Cursor or another host, follow the [host config
 
 **Free, no account:** paste your MCP server's tool list into [AI Permission Check](https://www.atlasent.io/ai-permission-check?utm_source=mcp&utm_medium=readme) to see which tools could change real systems and who should approve them. It runs in your browser.
 
-To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Community plan. Hosted decisions, shared policies and approvals for a team are on the [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme).
+To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Open Source / Community plan, and local blocking never requires payment. A free API key adds hosted decisions and signed receipts within a monthly allowance; shared policies and hosted approvals for a team are in Team Cloud. See [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme) for what each plan includes and costs.
 
 ## From a local control to organizational authority
 
@@ -82,30 +82,26 @@ Action proposed
 
 **Evaluation is not execution. A positive Decision is not the Gate. Permit Verification happens before the protected side effect.**
 
-## One product journey: from MCP to the Console
-
-Start without an account using the local demo. When you want your team's authority rather than local rules, [open the AtlaSent Console](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme&utm_campaign=developer_onboarding).
-
-1. Create or join your organization's workspace using its authorized sign-in method.
-2. Select one consequential tool call and a non-production target. Identify the actor, action, target, and material arguments.
-3. Configure the applicable protected action and policy in the Console; have the authorized people review any required approval conditions.
-4. Follow the [remote configuration instructions](#local-vs-remote-mode) with a dedicated, scoped credential. Keep credentials in your local secret store, never in prompts or source control.
-5. Exercise a denied call, a held call when policy requires approval, and an exact permitted call. Verify the permit at the execution boundary and check the native result independently.
-6. Inspect the request, decision, approval where applicable, and available execution evidence in the Console. Record any uncovered execution routes before expanding scope.
-
-The Console is the team operating surface; the MCP packages are integration tools, not a separate organizational workspace. The local demo does not prove hosted connectivity or protection. Access, available features and supported deployment paths depend on the configured tenant and runtime. Start with synthetic data and do not connect production until route-specific acceptance is complete.
-
-If you need assistance choosing the first protected action, [contact the design partner program](https://www.atlasent.io/ai-actions?utm_source=mcp&utm_medium=readme). A design partner inquiry does not grant access or enable enforcement.
-
 ## From discovery to organizational protection
 
 Use the [free toolkit](https://www.atlasent.io/free-tools?utm_source=mcp&utm_medium=readme) to explore the action and approval surfaces before connecting an agent. Start with a harmless local demonstration, then [create an organization workspace](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme) to configure the remote authorization path.
+
+The Console is the team's operating surface; the MCP packages connect tools to it rather than creating a second organizational workspace.
+
+1. Create or join your organization's workspace using its authorized sign-in method.
+2. Select one consequential tool call, actor, target and material arguments in a non-production environment.
+3. Configure and review the applicable action and organizational policy in the Console. A free API key supplies advisory decisions and receipts; signed single-use permits require an activated protected action on an eligible plan or design-partner engagement.
+4. Follow the [remote configuration instructions](#local-vs-remote-mode) using a dedicated scoped credential stored outside prompts and source control.
+5. For an activated protected path, demonstrate refusal, a hold when policy requires review, and one exact permitted effect. Verify at the execution boundary and independently check the native result where the integration supplies one.
+6. Inspect the available decision, approval and execution evidence in the Console. Record alternate paths and coverage gaps before expanding scope.
+
+If you need help choosing the first action, [explore the design partner program](https://www.atlasent.io/ai-actions?utm_source=mcp&utm_medium=readme). An inquiry does not grant access or activate protection.
 
 Tool discovery does not inspect actual credential privileges or enforce a call. Local demo mode is not organizational authority. In remote mode, the protected effect must be reachable only through the verified gate; direct calls or alternate credentials must not bypass it. Confirm the configured path in a test environment before production use.
 
 ## Quickstart: 60 seconds, no account
 
-You don't need an AtlaSent account or API key to try this server. With no credentials set, it runs in **local mode**: an in-process rules engine that works offline.
+You don't need an AtlaSent account or API key to try this server. With no credentials set, it runs in **local mode**: an in-process rules engine that works offline. Local mode is a demo, not enforcement.
 
 One-click install (local mode, no account): [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_AtlaSent-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=atlasent&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40atlasent/mcp-server%22%5D%2C%22env%22%3A%7B%22ATLASENT_MODE%22%3A%22local%22%7D%7D) [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_AtlaSent-000000?logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=atlasent&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBhdGxhc2VudC9tY3Atc2VydmVyIl0sImVudiI6eyJBVExBU0VOVF9NT0RFIjoibG9jYWwifX0=)
 
@@ -215,7 +211,7 @@ agent requests deploy_service
   → simulated deployment effect
 ```
 
-The internal outer gate uses the Canon-backed `agent.tool.invoke` Action (`CANON-000026` / `ACT-0029`) — the same public identifier documented throughout the AtlaSent ecosystem as the canonical generic AI-agent tool invocation. It previously used a legacy, uncatalogued identity, `model.agent.execute_tool`, which had no corresponding `action_classes` provisioning path in the runtime (no seed/migration anywhere creates a row with that slug) — so against a real, unmodified Atlasent org the outer gate could only ever return `NO_ACTION_CLASS` deny, regardless of the tool-specific inner gate's own decision. Migrating the outer gate onto `agent.tool.invoke` gives it the runtime's real "AI Agent Safeguard" provisioning path, which already exists for exactly this purpose. See AtlaSent/atlasent-mcp-server#121 for the full investigation and decision record.
+The internal outer gate uses the Canon-backed `agent.tool.invoke` Action (`CANON-000026` / `ACT-0029`) — the same public identifier documented throughout the AtlaSent ecosystem as the canonical generic AI-agent tool invocation. It previously used a legacy, uncatalogued identity, `model.agent.execute_tool`, which had no corresponding `action_classes` provisioning path in the runtime (no seed/migration anywhere creates a row with that slug) — so against a real, unmodified AtlaSent org the outer gate could only ever return `NO_ACTION_CLASS` deny, regardless of the tool-specific inner gate's own decision. Migrating the outer gate onto `agent.tool.invoke` gives it the runtime's real "AI Agent Safeguard" provisioning path, which already exists for exactly this purpose. See AtlaSent/atlasent-mcp-server#121 for the full investigation and decision record.
 
 If either Decision is non-allow **or either Permit fails Verification**, no deployment result is produced.
 
@@ -458,7 +454,7 @@ Read `summary.audited_scope` before concluding anything from an empty `findings`
 
 ### `atlasent_get_permit` / `atlasent_check_permit` / `atlasent_get_decision`
 
-Read-only lookups of a single record. Self-hosted `/v1/*` gateway only for now: they are not registered against the hosted API (see [Hosted vs self-hosted tools](#hosted-vs-self-hosted-tools)). `atlasent_get_permit` and `atlasent_check_permit` can come back on the hosted API once atlasent-api#4522 is in production.
+Read-only lookups of a single record. Self-hosted `/v1/*` gateway only for now: they are not registered against the hosted API (see [Hosted vs self-hosted tools](#hosted-vs-self-hosted-tools)). `atlasent_get_permit` and `atlasent_check_permit` can come back on the hosted API once the hosted runtime serves the permit lifecycle routes.
 
 ```text
 atlasent_get_permit    { permit_id }                     -> the permit record (status, actor, action, times, decision_id)
@@ -608,8 +604,8 @@ They are registered, unchanged, when either:
 Each one is waiting on a runtime handler that routes its deployed path, a route
 that does not exist yet, or a different request shape or credential; the reason
 is noted at its call site in `src/engine.ts`. `atlasent_get_permit` and
-`atlasent_check_permit` can return on the hosted API once atlasent-api#4522 is
-in production. Hiding changes `tools/list` only: `evaluate`, `verify_permit`,
+`atlasent_check_permit` can return on the hosted API once the hosted runtime
+serves the permit lifecycle routes. Hiding changes `tools/list` only: `evaluate`, `verify_permit`,
 `atlasent_evaluate`, `deploy_service` and approval waiting are always
 registered and behave the same either way. `ATLASENT_MCP_READONLY=1` still
 removes the mutating ones when they are registered.
@@ -780,7 +776,7 @@ For remote mode, replace the `env` block with the one shown in the [Cursor](#cur
 
 The same server can be configured in any other MCP-compatible host using its normal MCP server configuration mechanism (`command: npx`, `args: ["-y", "@atlasent/mcp-server"]`, and the same `env` block shown above).
 
-This server is also listed on [Glama](https://glama.ai/mcp/servers/Atlasent/atlasent-mcp-server) (built from this repo's [`Dockerfile`](./Dockerfile); listing ownership in [`glama.json`](./glama.json)) and on the [official MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.Atlasent/mcp-server`, manifest at [`server.json`](./server.json)), so a registry-aware host can discover and install it without a hand-written config block. `npm run bundle` builds an MCPB bundle of the same server for hosts that install from one. Where it is and isn't listed: [`docs/DISTRIBUTION.md`](./docs/DISTRIBUTION.md).
+This server is also listed on [Glama](https://glama.ai/mcp/servers/Atlasent/atlasent-mcp-server) (built from this repo's [`Dockerfile`](./Dockerfile); listing ownership in [`glama.json`](./glama.json)) and on the [official MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.AtlaSent/mcp-server`, manifest at [`server.json`](./server.json)), so a registry-aware host can discover and install it without a hand-written config block. `npm run bundle` builds an MCPB bundle of the same server for hosts that install from one. Where it is and isn't listed: [`docs/DISTRIBUTION.md`](./docs/DISTRIBUTION.md).
 
 ## Development
 
