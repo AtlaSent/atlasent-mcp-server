@@ -86,6 +86,17 @@ Action proposed
 
 Use the [free toolkit](https://www.atlasent.io/free-tools?utm_source=mcp&utm_medium=readme) to explore the action and approval surfaces before connecting an agent. Start with a harmless local demonstration, then [create an organization workspace](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme) to configure the remote authorization path.
 
+The Console is the team's operating surface; the MCP packages connect tools to it rather than creating a second organizational workspace.
+
+1. Create or join your organization's workspace using its authorized sign-in method.
+2. Select one consequential tool call, actor, target and material arguments in a non-production environment.
+3. Configure and review the applicable action and organizational policy in the Console. A free API key supplies advisory decisions and receipts; signed single-use permits require an activated protected action on an eligible plan or design-partner engagement.
+4. Follow the [remote configuration instructions](#local-vs-remote-mode) using a dedicated scoped credential stored outside prompts and source control.
+5. For an activated protected path, demonstrate refusal, a hold when policy requires review, and one exact permitted effect. Verify at the execution boundary and independently check the native result where the integration supplies one.
+6. Inspect the available decision, approval and execution evidence in the Console. Record alternate paths and coverage gaps before expanding scope.
+
+If you need help choosing the first action, [explore the design partner program](https://www.atlasent.io/ai-actions?utm_source=mcp&utm_medium=readme). An inquiry does not grant access or activate protection.
+
 Tool discovery does not inspect actual credential privileges or enforce a call. Local demo mode is not organizational authority. In remote mode, the protected effect must be reachable only through the verified gate; direct calls or alternate credentials must not bypass it. Confirm the configured path in a test environment before production use.
 
 ## Quickstart: 60 seconds, no account
