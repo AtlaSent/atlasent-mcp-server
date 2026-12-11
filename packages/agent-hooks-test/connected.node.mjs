@@ -17,7 +17,7 @@ import { mergePolicies, validatePolicy } from '../agent-hooks/policy.mjs';
 const CLI = fileURLToPath(new URL('../agent-hooks/cli.mjs', import.meta.url));
 const KEY = 'ask_test_hookkey123';
 const AGENT = 'agent:aaaaaaaa-0000-4000-8000-000000000001';
-const TENANT = 'c8928dc5-0000-4000-8000-000000000001';
+const TENANT = '00000000-0000-4000-8000-000000000001';
 
 // ---------------------------------------------------------------------------
 // A fake runtime that enforces what the real one does at each step: an agent

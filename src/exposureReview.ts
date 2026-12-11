@@ -1,8 +1,7 @@
 /**
  * atlasent_exposure_review: the free Authorization Exposure Review.
  *
- * Founder decision 2026-10-07 (atlasent-internal DECISION_LEDGER, "Free +
- * advisor services channel"): the Exposure Review is free and self-serve, an
+ * Product decision 2026-10-07: the Exposure Review is free and self-serve, an
  * AtlaSent product output built from atlasent_evidence_gap_report, never
  * founder or advisor labour. It covers only the workflow files it was given
  * and must say so; it is never presented as an assessment of the reader's
