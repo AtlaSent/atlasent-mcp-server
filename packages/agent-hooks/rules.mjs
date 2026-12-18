@@ -391,10 +391,28 @@ const SQL_READ_START = /^\(*\s*(select|with|show|table|values|explain|describe|d
 const SQL_WRITE_WORD = /\b(insert|update|delete|merge|upsert|alter|create|drop|grant|revoke|truncate|copy|call|do|set|reset|lock|vacuum|analyze|reindex|cluster|refresh|notify|listen|unlisten|prepare|execute|deallocate|discard|declare|begin|commit|rollback|abort|savepoint|checkpoint|reassign|into|security|replace\s+into|comment\s+on|load\s+data|import\s+foreign)\b/i;
 // Functions a SELECT can call that act rather than read: run other SQL, change
 // settings, stop sessions, reach the network or the server's files, or read the vault.
-const SQL_ACTING_FN = /\b(set_config|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_create_\w+|pg_drop_\w+|pg_replication_\w+|pg_logical_\w+|pg_advisory\w*|pg_notify|pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file|pg_file_\w+|lo_\w+|dblink\w*|nextval|setval|query_to_xml\w*|cursor_to_xml\w*|http_\w+|sleep|benchmark)\s*\(/i;
+// The pgsql-http extension's main function is a bare `http(...)`, and MySQL reads a
+// server file with `load_file(...)`.
+const SQL_ACTING_FN = /\b(set_config|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_create_\w+|pg_drop_\w+|pg_replication_\w+|pg_logical_\w+|pg_(try_)?advisory\w*|pg_notify|pg_read_file|pg_read_binary_file|pg_ls_\w+|pg_stat_file|pg_file_\w+|lo_\w+|load_file|dblink\w*|nextval|setval|query_to_xml\w*|cursor_to_xml\w*|http|http_\w+|sleep|benchmark)\s*\(/i;
 // A schema-qualified call (`net.http_post(...)`, `vault.create_secret(...)`,
 // `public.revoke_key(...)`) is usually an RPC, and an RPC can write. Catalog reads pass.
-const SQL_QUALIFIED_CALL = /\b(?!pg_catalog\b|information_schema\b)[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*[A-Za-z_][A-Za-z0-9_$]*\s*\(/;
+// A schema name may start at the start of a run of name characters or after any `$` in
+// it. Matching that with one regular expression took time quadratic in the length of a
+// run like `a$a$a$...`, long enough to outlast the hook's timeout, so each whole run is
+// found once and the places a schema name may start in it are checked here.
+const SQL_QUALIFIED_CALL = /(?<![A-Za-z0-9_$])([A-Za-z0-9_$]+)\s*\.\s*[A-Za-z_][A-Za-z0-9_$]*\s*\(/g;
+const SQL_CATALOG_AT = /(pg_catalog|information_schema)(?![A-Za-z0-9_])/y;
+function sqlQualifiedCall(text) {
+  for (const m of text.matchAll(SQL_QUALIFIED_CALL)) {
+    const run = m[1];
+    for (let i = 0; i < run.length; i++) {
+      if ((i > 0 && run[i - 1] !== '$') || !/[A-Za-z_]/.test(run[i])) continue;
+      SQL_CATALOG_AT.lastIndex = i;
+      if (!SQL_CATALOG_AT.test(run)) return true;
+    }
+  }
+  return false;
+}
 // Reading the vault puts secrets into the agent's context, from where any later tool
 // call can carry them out.
 const SQL_SECRET_READ = /\b(vault\s*\.|decrypted_secrets\b)/i;
@@ -410,7 +428,7 @@ export function sqlIsPlainRead(sql) {
       const statement = s.trim();
       if (!statement) return true;
       return SQL_READ_START.test(statement) && !SQL_WRITE_WORD.test(statement)
-        && !SQL_ACTING_FN.test(named[k]) && !SQL_QUALIFIED_CALL.test(named[k]) && !SQL_SECRET_READ.test(named[k]);
+        && !SQL_ACTING_FN.test(named[k]) && !sqlQualifiedCall(named[k]) && !SQL_SECRET_READ.test(named[k]);
     });
   });
 }
@@ -445,25 +463,79 @@ function legacyPlainRead(sql) {
   }
   if (uncertain) return false;
   return text.split(';').map(s => s.trim()).filter(Boolean).every(s => SQL_READ_START.test(s) && !SQL_WRITE_WORD.test(s)
-    && !SQL_ACTING_FN.test(s) && !SQL_QUALIFIED_CALL.test(s) && !SQL_SECRET_READ.test(s));
+    && !SQL_ACTING_FN.test(s) && !sqlQualifiedCall(s) && !SQL_SECRET_READ.test(s));
 }
+
+// The SQL text rules below are tests on text. `re(r)` is a regular expression that
+// finds what it looks for in one pass. `after(a, b)` is `a`, then `b` later in the same
+// statement: what `a[^;]*b` would match, but in time linear in the text. One expression
+// with `[^;]*` in it tried every `a` in a long statement against the rest of it, so a
+// statement repeating `alter table` took longer than the hook is given. Only the first
+// `a` of a statement needs trying: whatever follows a later one follows the first too.
+// `b` may itself be a test.
+const re = r => t => r.test(t);
+const after = (a, b) => t => t.split(';').some(s => {
+  const m = a.exec(s);
+  if (!m) return false;
+  const rest = s.slice(m.index + m[0].length);
+  return typeof b === 'function' ? b(rest) : b.test(rest);
+});
+
+// SQL that drops or empties data.
+const SQL_DESTROY = [
+  re(/\bdrop\s+(database|schema|table|materialized\s+view|view|index|role|user|owned|extension|function|type|policy|trigger)\b/i),
+  re(/\btruncate\s+(table\s+)?[\w."`\[]/i),
+  re(/\bdelete\s+from\s+[\w."`\[\]]+\s*(;|$|["'`)]|\s+(returning|limit)\b)/im),
+  after(/\balter\s+table\b/i, /\bdrop\s+(column|constraint)\b/i),
+];
 
 // SQL that switches off the database's own protections. None of it destroys data, so
 // the destructive rule never saw it, and each is a single statement an agent can be
 // talked into while "fixing a permission error". Run anywhere: psql, a heredoc, or an
 // MCP database tool.
 const SQL_WEAKEN = [
-  /\balter\s+table\b[^;]*\b(disable|no\s+force)\s+row\s+level\s+security\b/i,
-  /\balter\s+table\b[^;]*\bdisable\s+trigger\b/i,
+  after(/\balter\s+table\b/i, /\b(disable|no\s+force)\s+row\s+level\s+security\b/i),
+  after(/\balter\s+table\b/i, /\bdisable\s+trigger\b/i),
   // Turns off ordinary triggers for the session, including immutability and audit
-  // triggers that keep published records from being edited.
-  /\bset\s+(session\s+|local\s+)?session_replication_role\s*(=|to)\s*'?replica\b/i,
-  // Supabase exposes the `anon` and `authenticated` roles straight to the internet.
-  /\bgrant\b[^;]*\bto\s+(public|anon|authenticated)\b/i,
-  /\b(create|alter)\s+(role|user)\b[^;]*\b(superuser|bypassrls)\b/i,
-  /\balter\s+default\s+privileges\b[^;]*\bgrant\b/i,
-  /\b(create|alter)\s+policy\b[^;]*\b(using|with\s+check)\s*\(\s*true\s*\)/i,
+  // triggers that keep published records from being edited: `SET ... = replica`,
+  // `set_config('session_replication_role', 'replica', ...)` or `-c
+  // session_replication_role=replica` in PGOPTIONS.
+  re(/\bsession_replication_role\s*(=|\bto\b|,)\s*'?replica\b/i),
+  // Supabase exposes the `anon` and `authenticated` roles straight to the internet. They
+  // may come anywhere in the list of roles after TO (or TO GROUP).
+  after(/\bgrant\b/i, after(/\b(?=to\b)/i, /(\bto\s+(group\s+)?|,\s*)(public|anon|authenticated)\b/i)),
+  after(/\b(create|alter)\s+(role|user)\b/i, /\b(superuser|bypassrls)\b/i),
+  after(/\balter\s+default\s+privileges\b/i, /\bgrant\b/i),
+  // A policy whose condition is plainly always true: `true`, `not false`, or a value
+  // compared with itself (`1=1`, `'a'='a'`), in any parentheses, cast to boolean or not.
+  // Any other condition passes; whether it is too broad cannot be read from the text.
+  after(/\b(create|alter)\s+policy\b/i,
+    /\b(using|with\s+check)\s*(\(\s*)+(true|not\s+false|(?<same>\w+)\s*=\s*\k<same>\b)(\s*::\s*bool(ean)?)?\s*(\)|\bor\b)/i),
 ];
+
+// The SQL rules read raw text, because in a shell command the SQL sits inside shell
+// quotes. Postgres also lets a comment stand between two words (`ALTER/**/TABLE`) and a
+// name or a value be quoted (`TO "anon"`, `= "replica"`), which raw text hides. So each
+// is also matched with block comments, then line comments too, taken out, and with every
+// quote mark and backslash made a space. These are tried as well as the raw text, never
+// instead of it: taking text out can only add a match. (A line comment cannot be told
+// from a shell option such as `--command`, which is why there are two forms.)
+function stripBlockComments(t) {
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const s = t.indexOf('/*', i);
+    const e = s === -1 ? -1 : t.indexOf('*/', s + 2);
+    if (e === -1) return out + t.slice(i);
+    out += t.slice(i, s) + ' ';
+    i = e + 2;
+  }
+}
+function sqlTextForms(t) {
+  const noBlock = stripBlockComments(t).replace(/["'`\\]/g, ' ');
+  return [t, noBlock, noBlock.replace(/--[^\n\r]*/g, ' ')];
+}
+const sqlTextMatches = (t, tests) => sqlTextForms(t).some(f => tests.some(test => test(f)));
 
 // Words that say a server or a tool is a database. Any word containing `sql` does too
 // (`mssql`, `libsql`, `cloudsql`, `execute_sql`), and so does any word ending in `db`
@@ -491,6 +563,41 @@ function databaseTool(server, tool) {
 // What changes a hosted database project rather than reading it: applying a migration,
 // pausing or restoring the project, merging or promoting a branch into production.
 const DB_CHANGE_WORD = new Set(['apply', 'migrate', 'migration', 'pause', 'restore', 'merge', 'rebase', 'promote', 'failover', 'upgrade', 'import']);
+
+// Stores that are not written with SQL. A write to one is in the tool's name
+// (`update-many`, `put_item`, `hset`, `atlas-create-db-user`) or in an aggregation stage
+// that writes its result (`$out`, `$merge`), not in a statement the SQL reader can see.
+// The store is named by the server or by a word in the tool's name (`dynamodb_put_item`
+// on a general AWS server). Atlas is MongoDB's hosted service.
+const DOC_STORE_WORD = new Set(['mongo', 'mongodb', 'mongosh', 'atlas', 'redis', 'valkey', 'keydb', 'upstash', 'memcached', 'dynamodb', 'dynamo',
+  'firestore', 'firebase', 'datastore', 'cosmos', 'cosmosdb', 'couchdb', 'couchbase', 'cassandra', 'scylla', 'scylladb', 'convex', 'arangodb', 'bigtable']);
+// What writes to one of them: these verbs, and the one-word Redis commands that write.
+// Reads (`find`, `aggregate`, `get`, `hgetall`, `scan`, `list`, `describe`) name none.
+const DOC_STORE_WRITE_WORD = new Set(['insert', 'update', 'upsert', 'replace', 'delete', 'remove', 'drop', 'rename', 'set', 'put', 'add', 'create',
+  'write', 'save', 'store', 'patch', 'modify', 'merge', 'expire', 'persist', 'move', 'copy', 'restore', 'import', 'load', 'append', 'push', 'pop',
+  'increment', 'decrement', 'clear', 'flush', 'truncate', 'purge', 'reset', 'grant', 'revoke', 'enable', 'disable', 'apply', 'migrate', 'evict',
+  'invalidate', 'eval', 'evalsha', 'fcall', 'del', 'unlink', 'getdel', 'getex', 'getset', 'setex', 'psetex', 'setnx', 'setrange', 'setbit', 'mset',
+  'msetnx', 'incr', 'incrby', 'incrbyfloat', 'decr', 'decrby', 'hset', 'hsetnx', 'hmset', 'hdel', 'hincrby', 'hincrbyfloat', 'lset', 'lrem', 'ltrim',
+  'linsert', 'lpush', 'rpush', 'lpushx', 'rpushx', 'lpop', 'rpop', 'rpoplpush', 'lmove', 'blpop', 'brpop', 'blmove', 'sadd', 'srem', 'smove', 'spop',
+  'zadd', 'zrem', 'zincrby', 'zpopmin', 'zpopmax', 'zremrangebyscore', 'zremrangebyrank', 'zremrangebylex', 'xadd', 'xdel', 'xtrim', 'pexpire',
+  'expireat', 'pexpireat', 'flushall', 'flushdb', 'renamenx', 'pfadd', 'pfmerge', 'geoadd', 'setuser', 'deluser']);
+const docStore = (server, words) => nameWords(server).concat(words).some(w => DOC_STORE_WORD.has(w));
+// A MongoDB aggregation stage that writes, as a key at any depth or inside a string (a
+// pipeline sent as text).
+const MONGO_WRITE_STAGE_KEY = /^\$(out|merge)$/;
+const MONGO_WRITE_STAGE_TEXT = /\$(out|merge)\b["']?\s*:/;
+function writesAggregate(input) {
+  const stack = [input];
+  while (stack.length) {
+    const v = stack.pop();
+    if (typeof v === 'string') { if (MONGO_WRITE_STAGE_TEXT.test(v)) return true; }
+    else if (Array.isArray(v)) for (const x of v) stack.push(x);
+    else if (v !== null && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v)) { if (MONGO_WRITE_STAGE_KEY.test(k)) return true; stack.push(x); }
+    }
+  }
+  return false;
+}
 
 // `query`, `sql` and `statement` are read as SQL on every tool. Which tools hold SQL
 // cannot be told from their names (the reference Postgres server's tool is just `query`,
@@ -527,9 +634,9 @@ const SQL_INPUT_KEYS = new Set(['query', 'sql', 'statement']);
 // (`sqlStatements`, `sql_query`, `queries`), at any depth (`params.sql`), and every
 // string below such an argument counts, in lists and objects too.
 const SQL_KEY = /sql|quer(y|ies)|statement/i;
-function sqlInDatabaseInput(input) {
+function sqlInDatabaseInput(input, isSqlRoot = false) {
   const out = [];
-  const stack = [[input, false]];
+  const stack = [[input, isSqlRoot]];
   while (stack.length) {
     const [v, isSql] = stack.pop();
     if (typeof v === 'string') { if (isSql) out.push(v); }
@@ -541,8 +648,9 @@ function sqlInDatabaseInput(input) {
   }
   return out;
 }
-// On any other tool, `query`, `sql` and `statement` (in any case) are read as SQL, as a
-// string or a list of strings.
+// On any other tool, `query`, `sql` and `statement` (in any case) are read as SQL, and so
+// is every string below one, in lists and objects too (node-postgres takes
+// `{ text, values }`).
 function sqlInputOf(name, input) {
   if (input === null || typeof input !== 'object') return [];
   const [server, tool] = toolParts(String(name ?? ''));
@@ -552,9 +660,7 @@ function sqlInputOf(name, input) {
   for (const k of Object.keys(input)) {
     const key = k.toLowerCase();
     if (!SQL_INPUT_KEYS.has(key) || (key === 'query' && search)) continue;
-    const v = input[k];
-    if (typeof v === 'string') out.push(v);
-    else if (Array.isArray(v)) for (const x of v) if (typeof x === 'string') out.push(x);
+    for (const q of sqlInDatabaseInput(input[k], true)) out.push(q);
   }
   return out;
 }
@@ -572,6 +678,11 @@ function mcpDbWrite(name, input) {
   if (sql.some(q => !sqlIsPlainRead(q))) return true;
   const words = nameWords(m[2]);
   if (sql.length === 0 && databaseTool(m[1], m[2]) && runsSql(words)) return true;
+  // A write word anywhere in the name of a tool on a store that is not written with SQL
+  // counts, after a read verb too (`find-one-and-update`).
+  const store = docStore(m[1], words);
+  if (store && words.some(w => DOC_STORE_WRITE_WORD.has(w))) return true;
+  if ((store || databaseTool(m[1], m[2])) && writesAggregate(input)) return true;
   if (readVerbFirst(m[2]) && !words.some(w => WRITE_VERB.has(w) || DB_CHANGE_VERB.has(w))) return false;
   return databaseTool(m[1], m[2]) && words.some(w => DB_CHANGE_WORD.has(w));
 }
@@ -776,16 +887,13 @@ export const RULES = [
   { id: 'git.discard-work', effect: 'ask', kind: 'destroy', description: 'Discarding uncommitted work or rewriting history (reset --hard, clean -f, branch -D, filter-repo)',
     argv: a => (git(a, 'reset') && hasFlag(a, '--hard')) || (git(a, 'clean') && /f/.test(shortFlags(a))) || (git(a, 'branch') && (/D/.test(shortFlags(a)) || (hasFlag(a, '--delete') && hasFlag(a, '--force')))) || git(a, 'filter-branch', 'filter-repo') || (git(a, 'stash') && ['clear', 'drop'].includes(positional(a)[1])) || (git(a, 'checkout', 'restore') && positional(a).includes('.') && !hasFlag(a, '--staged')) },
   { id: 'sql.destructive', effect: 'ask', kind: 'destroy', sql: true, description: 'SQL that drops or empties data (DROP, TRUNCATE, DELETE without WHERE, DROP COLUMN)',
-    text: (t, segs) => !inert(segs, t) && (/\bdrop\s+(database|schema|table|materialized\s+view|view|index|role|user|owned|extension|function|type|policy|trigger)\b/i.test(t)
-      || /\btruncate\s+(table\s+)?[\w."`\[]/i.test(t)
-      || /\bdelete\s+from\s+[\w."`\[\]]+\s*(;|$|["'`)]|\s+(returning|limit)\b)/im.test(t)
-      || /\balter\s+table\b[^;]*\bdrop\s+(column|constraint)\b/i.test(t)
+    text: (t, segs) => !inert(segs, t) && (sqlTextMatches(t, SQL_DESTROY)
       || /\b(flushall|flushdb)\b/i.test(t)
       || /\bdb\.dropDatabase\s*\(|\.drop\s*\(\s*\)|\.deleteMany\s*\(\s*\{\s*\}\s*\)/.test(t)) },
   { id: 'sql.weaken-controls', effect: 'ask', kind: 'tamper', sql: true, description: 'SQL that switches off the database\'s own protections (disabling row-level security or triggers, replica mode, grants to public/anon/authenticated, superuser or BYPASSRLS roles, allow-all policies)',
     // Raw text, like sql.destructive: in a shell command the SQL sits inside shell quotes,
     // which SQL stripping would read as an identifier and hide.
-    text: (t, segs) => !inert(segs, t) && SQL_WEAKEN.some(re => re.test(t)) },
+    text: (t, segs) => !inert(segs, t) && sqlTextMatches(t, SQL_WEAKEN) },
   { id: 'db.reset', effect: 'ask', kind: 'destroy', description: 'Database reset or drop through a CLI (dropdb, prisma migrate reset, supabase db reset, rails db:drop)',
     argv: a => a[0] === 'dropdb' || a[0] === 'dropuser'
       || (a[0] === 'prisma' && /^(migrate reset|db push)$/.test(sub(a, 2)) && (sub(a, 2) === 'migrate reset' || hasFlag(a, '--force-reset', '--accept-data-loss')))
@@ -857,12 +965,14 @@ export const RULES = [
     path: p => CONFIG_PATH.test(p) },
   { id: 'mcp.destructive', effect: 'ask', kind: 'destroy', description: 'An MCP tool whose name says it deletes, drops, resets, deploys or publishes',
     tool: mcpDestructive },
-  { id: 'mcp.db-write', effect: 'ask', kind: 'ship', description: 'Changing a hosted database through an MCP tool: SQL that is not plainly a read, applying a migration, or pausing, restoring or merging a database project or branch',
-    tool: mcpDbWrite },
+  // Before mcp.db-write: when both match (a Redis key that is an API key, an Atlas
+  // access-list entry), the report names the more specific one.
   { id: 'mcp.secret-set', effect: 'ask', kind: 'tamper', description: 'Setting a secret, key, token or environment variable through an MCP tool',
     tool: mcpSecretSet },
   { id: 'share.external', effect: 'ask', kind: 'leak', description: 'Sharing a file or folder, creating a share link, or granting someone access through an MCP tool',
     tool: shareExternal },
+  { id: 'mcp.db-write', effect: 'ask', kind: 'ship', description: 'Changing a hosted database through an MCP tool: SQL that is not plainly a read, a write to a store not written with SQL (MongoDB, Redis, DynamoDB, Firestore), applying a migration, or pausing, restoring or merging a database project or branch',
+    tool: mcpDbWrite },
 ];
 
 export const RULE_IDS = RULES.map(r => r.id);
