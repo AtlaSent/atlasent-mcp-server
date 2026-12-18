@@ -98,9 +98,14 @@ function findProjectConfig(cwd, userFile) {
   return null;
 }
 
-// Throws on an unreadable or invalid file: the caller fails closed.
+// Throws on an unreadable or invalid file: the caller fails closed. Each custom rule
+// records which file it came from, so a refusal can name it.
 export function loadPolicy(cwd, env = process.env) {
   const { user, project } = configPaths(cwd, env);
-  const read = f => (f && existsSync(f)) ? validatePolicy(JSON.parse(readFileSync(f, 'utf8'))) : DEFAULT_POLICY;
-  return mergePolicies(read(user), read(project));
+  const read = (f, label) => {
+    if (!f || !existsSync(f)) return DEFAULT_POLICY;
+    const p = validatePolicy(JSON.parse(readFileSync(f, 'utf8')));
+    return { ...p, custom: p.custom.map(c => ({ ...c, source: `${label} (${f})` })) };
+  };
+  return mergePolicies(read(user, 'your config'), read(project, 'the repository config'));
 }

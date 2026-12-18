@@ -978,10 +978,21 @@ export const RULES = [
 export const RULE_IDS = RULES.map(r => r.id);
 const RANK = { allow: 0, ask: 1, deny: 2 };
 
+// Which custom rules apply to an action, and the text their patterns are matched against:
+// a shell command's text, or an MCP tool's name for the rules marked `tool`.
+export function customMatchInput(action, custom = []) {
+  if (action.kind === 'shell') return { text: String(action.command ?? ''), rules: custom };
+  if (action.kind === 'tool') return { text: String(action.name ?? ''), rules: custom.filter(c => c.tool) };
+  return { text: '', rules: [] };
+}
+
 // Classify one proposed action. `action` is { kind: 'shell', command } |
 // { kind: 'tool', name, input } | { kind: 'write', path }.
 // Returns every matching rule with its effective effect, most severe first.
-export function classify(action, policy = { rules: {}, custom: [] }) {
+// `customMatched`, when given, says which of customMatchInput's rules matched, as
+// matchCustom (custom.mjs) found them off this thread; their patterns are then not run
+// here. The hook always passes it.
+export function classify(action, policy = { rules: {}, custom: [] }, customMatched) {
   const hits = [];
   const add = (id, effect, description) => {
     const override = policy.rules?.[id];
@@ -994,7 +1005,6 @@ export function classify(action, policy = { rules: {}, custom: [] }) {
     for (const r of RULES) {
       if ((r.argv && segs.some(a => { try { return r.argv(a); } catch { return false; } })) || (r.text && r.text(text, segs))) add(r.id, r.effect, r.description);
     }
-    for (const c of policy.custom ?? []) if (c.regex.test(text)) add(c.id, c.effect, c.description);
   } else if (action.kind === 'tool') {
     // SQL passed to a database MCP tool is still SQL. Its rules go first, so when both
     // match, the report names what the statement does (drops a table, disables RLS)
@@ -1002,10 +1012,13 @@ export function classify(action, policy = { rules: {}, custom: [] }) {
     const sql = sqlInputOf(action.name, action.input).join('\n');
     if (sql) for (const r of RULES) if (r.sql && r.text(sql, [['sql']])) add(r.id, r.effect, r.description);
     for (const r of RULES) if (r.tool && r.tool(String(action.name ?? ''), action.input ?? {})) add(r.id, r.effect, r.description);
-    for (const c of policy.custom ?? []) if (c.tool && c.regex.test(String(action.name ?? ''))) add(c.id, c.effect, c.description);
   } else if (action.kind === 'write') {
     for (const r of RULES) if (r.path && r.path(String(action.path ?? ''))) add(r.id, r.effect, r.description);
   }
+  const custom = customMatchInput(action, policy.custom ?? []);
+  custom.rules.forEach((c, i) => {
+    if (customMatched ? customMatched[i] === true : c.regex.test(custom.text)) add(c.id, c.effect, c.description);
+  });
   hits.sort((x, y) => RANK[y.effect] - RANK[x.effect]);
   return hits;
 }

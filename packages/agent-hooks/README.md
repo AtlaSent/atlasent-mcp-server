@@ -141,7 +141,10 @@ loosen it**, whether you set the rule or it has its built-in effect: an agent th
 to the repository, or a repository you cloned, cannot switch your protection off. To loosen
 a rule, set it in `~/.atlasent/hooks.json`.
 An invalid config blocks every checked action until you fix it, instead of silently
-protecting nothing.
+protecting nothing. Custom patterns are matched on a separate thread with a 2 s
+deadline: a pattern that has not finished by then (some, such as `^(a|a)*$`, can take
+longer than the hook is allowed) blocks the action and names the rule and its file,
+instead of stalling the hook.
 
 ## What gets recorded
 

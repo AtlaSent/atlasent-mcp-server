@@ -8,10 +8,11 @@
 //   atlasent-hooks connect          connect to AtlaSent so unattended asks wait for approval
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { decide, claudeCodeResponse } from './hook.mjs';
-import { RULES, classify, decisionOf } from './rules.mjs';
+import { decide, claudeCodeResponse, customFailure } from './hook.mjs';
+import { RULES, classify, decisionOf, customMatchInput } from './rules.mjs';
 import { loadPolicy, configPaths, validatePolicy } from './policy.mjs';
 import { loadCredentials } from './connected.mjs';
+import { matchCustom } from './custom.mjs';
 
 const [mode, ...args] = process.argv.slice(2);
 
@@ -29,10 +30,19 @@ if (mode === 'claude-code') {
   process.exitCode = 0;
 } else if (mode === 'check' && args.length) {
   const policy = loadPolicy(process.cwd());
-  const hits = classify({ kind: 'shell', command: args.join(' ') }, policy);
-  const { effect, rule } = decisionOf(hits);
-  console.log(effect.toUpperCase() + (rule ? `  ${rule.id} — ${rule.description}` : '  (no rule matched)'));
-  for (const h of hits.slice(1)) console.log(`  also: ${h.id} (${h.effect})`);
+  const action = { kind: 'shell', command: args.join(' ') };
+  // Custom patterns run as the hook runs them: on a worker, with a deadline.
+  const custom = customMatchInput(action, policy.custom);
+  const matched = await matchCustom(custom.text, custom.rules);
+  if (matched.failed) {
+    const f = customFailure(matched.failed, custom.rules);
+    console.log(`DENY  ${f.rule} — ${f.reason}`);
+  } else {
+    const hits = classify(action, policy, matched.matched);
+    const { effect, rule } = decisionOf(hits);
+    console.log(effect.toUpperCase() + (rule ? `  ${rule.id} — ${rule.description}` : '  (no rule matched)'));
+    for (const h of hits.slice(1)) console.log(`  also: ${h.id} (${h.effect})`);
+  }
 } else if (mode === 'rules') {
   for (const r of RULES) console.log(`${r.effect.padEnd(5)} ${r.id.padEnd(20)} ${r.description}`);
 } else if (mode === 'init') {
