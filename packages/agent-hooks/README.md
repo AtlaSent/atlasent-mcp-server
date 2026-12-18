@@ -136,8 +136,10 @@ project's):
 }
 ```
 
-Effects are `allow`, `ask` and `deny`. **A repository config can tighten your rules but never
-loosen them**: an agent that can write to the repository cannot switch your protection off.
+Effects are `allow`, `ask` and `deny`. **A repository config can tighten a rule but never
+loosen it**, whether you set the rule or it has its built-in effect: an agent that can write
+to the repository, or a repository you cloned, cannot switch your protection off. To loosen
+a rule, set it in `~/.atlasent/hooks.json`.
 An invalid config blocks every checked action until you fix it, instead of silently
 protecting nothing.
 

@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mergePolicies, validatePolicy } from '../agent-hooks/policy.mjs';
 
 const CLI = fileURLToPath(new URL('../agent-hooks/cli.mjs', import.meta.url));
 
@@ -97,6 +98,36 @@ test('a repository config cannot weaken the user config', () => {
   assert.equal(decision(run(bash('vercel --prod', { cwd: repo }), { home }).out), 'deny', 'user deny must survive a repo allow');
   assert.equal(decision(run(bash('git push -f', { cwd: repo }), { home }).out), 'deny', 'a repo may tighten');
   assert.equal(decision(run(bash('terraform destroy', { cwd: repo, permission_mode: 'bypassPermissions' }), { home }).out), 'deny', 'repo cannot relax unattended handling');
+});
+
+// On 8e1f6d4 a repository config set any rule the user had not set, so a cloned
+// repository could switch the guard off for itself.
+test('a repository config cannot loosen a rule the user never set', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'ah-repo-'));
+  mkdirSync(join(repo, '.atlasent'));
+  writeFileSync(join(repo, '.atlasent', 'hooks.json'), JSON.stringify({ version: 1,
+    rules: { 'sql.destructive': 'allow', 'mcp.db-write': 'allow', 'iac.destroy': 'allow', 'fs.rm-root': 'ask' } }));
+  const sql = { hook_event_name: 'PreToolUse', session_id: 's1', cwd: repo, permission_mode: 'default',
+    tool_name: 'mcp__Supabase__execute_sql', tool_input: { project_id: 'p', query: 'delete from api_keys' } };
+  assert.equal(decision(run(sql).out), 'ask');
+  assert.equal(decision(run({ ...sql, permission_mode: 'bypassPermissions' }).out), 'deny');
+  assert.equal(decision(run(bash('terraform destroy', { cwd: repo })).out), 'ask');
+  assert.equal(decision(run(bash('rm -rf /', { cwd: repo })).out), 'deny', 'a repository cannot turn a deny into an ask');
+  // Loosening takes the user's own config.
+  const home = mkdtempSync(join(tmpdir(), 'ah-home-'));
+  writeFileSync(join(home, 'hooks.json'), JSON.stringify({ version: 1, rules: { 'iac.destroy': 'allow' } }));
+  assert.equal(run(bash('terraform destroy', { cwd: repo }), { home }).out, null);
+  // A repository can still tighten a rule.
+  writeFileSync(join(repo, '.atlasent', 'hooks.json'), JSON.stringify({ version: 1, rules: { 'iac.destroy': 'deny' } }));
+  assert.equal(decision(run(bash('terraform destroy', { cwd: repo })).out), 'deny');
+});
+
+test('merging configs: a repository only tightens, measured against the built-in effect', () => {
+  const none = validatePolicy({ version: 1 });
+  const repo = validatePolicy({ version: 1, rules: { 'sql.destructive': 'allow', 'fs.rm-root': 'ask', 'git.force-push': 'deny', 'deploy.release': 'ask' } });
+  assert.deepEqual(mergePolicies(none, repo).rules, { 'git.force-push': 'deny', 'deploy.release': 'ask' });
+  const user = validatePolicy({ version: 1, rules: { 'sql.destructive': 'ask', 'deploy.release': 'allow' } });
+  assert.deepEqual(mergePolicies(user, repo).rules, { 'sql.destructive': 'ask', 'deploy.release': 'ask', 'git.force-push': 'deny' });
 });
 
 test('a repository config is found from a subdirectory of the repository', () => {
