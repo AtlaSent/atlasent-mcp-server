@@ -5,16 +5,18 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mergePolicies, validatePolicy } from '../agent-hooks/policy.mjs';
 
 const CLI = fileURLToPath(new URL('../agent-hooks/cli.mjs', import.meta.url));
 
 // Run the hook exactly as Claude Code does: JSON on stdin, JSON (or nothing) on stdout.
-function run(payload, { raw, home, env = {} } = {}) {
+function run(payload, { raw, home, env = {}, timeout } = {}) {
   const h = home ?? mkdtempSync(join(tmpdir(), 'ah-home-'));
   const r = spawnSync(process.execPath, [CLI, 'claude-code'], {
     input: raw ?? JSON.stringify(payload),
     env: { PATH: process.env.PATH, ATLASENT_HOOKS_HOME: h, ...env },
     encoding: 'utf8',
+    timeout,
   });
   assert.equal(r.status, 0, r.stderr);
   return { out: r.stdout.trim() ? JSON.parse(r.stdout) : null, home: h };
@@ -97,6 +99,68 @@ test('a repository config cannot weaken the user config', () => {
   assert.equal(decision(run(bash('vercel --prod', { cwd: repo }), { home }).out), 'deny', 'user deny must survive a repo allow');
   assert.equal(decision(run(bash('git push -f', { cwd: repo }), { home }).out), 'deny', 'a repo may tighten');
   assert.equal(decision(run(bash('terraform destroy', { cwd: repo, permission_mode: 'bypassPermissions' }), { home }).out), 'deny', 'repo cannot relax unattended handling');
+});
+
+// On 8e1f6d4 a repository config set any rule the user had not set, so a cloned
+// repository could switch the guard off for itself.
+test('a repository config cannot loosen a rule the user never set', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'ah-repo-'));
+  mkdirSync(join(repo, '.atlasent'));
+  writeFileSync(join(repo, '.atlasent', 'hooks.json'), JSON.stringify({ version: 1,
+    rules: { 'sql.destructive': 'allow', 'mcp.db-write': 'allow', 'iac.destroy': 'allow', 'fs.rm-root': 'ask' } }));
+  const sql = { hook_event_name: 'PreToolUse', session_id: 's1', cwd: repo, permission_mode: 'default',
+    tool_name: 'mcp__Supabase__execute_sql', tool_input: { project_id: 'p', query: 'delete from api_keys' } };
+  assert.equal(decision(run(sql).out), 'ask');
+  assert.equal(decision(run({ ...sql, permission_mode: 'bypassPermissions' }).out), 'deny');
+  assert.equal(decision(run(bash('terraform destroy', { cwd: repo })).out), 'ask');
+  assert.equal(decision(run(bash('rm -rf /', { cwd: repo })).out), 'deny', 'a repository cannot turn a deny into an ask');
+  // Loosening takes the user's own config.
+  const home = mkdtempSync(join(tmpdir(), 'ah-home-'));
+  writeFileSync(join(home, 'hooks.json'), JSON.stringify({ version: 1, rules: { 'iac.destroy': 'allow' } }));
+  assert.equal(run(bash('terraform destroy', { cwd: repo }), { home }).out, null);
+  // A repository can still tighten a rule.
+  writeFileSync(join(repo, '.atlasent', 'hooks.json'), JSON.stringify({ version: 1, rules: { 'iac.destroy': 'deny' } }));
+  assert.equal(decision(run(bash('terraform destroy', { cwd: repo })).out), 'deny');
+});
+
+test('merging configs: a repository only tightens, measured against the built-in effect', () => {
+  const none = validatePolicy({ version: 1 });
+  const repo = validatePolicy({ version: 1, rules: { 'sql.destructive': 'allow', 'fs.rm-root': 'ask', 'git.force-push': 'deny', 'deploy.release': 'ask' } });
+  assert.deepEqual(mergePolicies(none, repo).rules, { 'git.force-push': 'deny', 'deploy.release': 'ask' });
+  const user = validatePolicy({ version: 1, rules: { 'sql.destructive': 'ask', 'deploy.release': 'allow' } });
+  assert.deepEqual(mergePolicies(user, repo).rules, { 'sql.destructive': 'ask', 'deploy.release': 'ask', 'git.force-push': 'deny' });
+});
+
+// On 8e1f6d4 the pattern ran on the hook's own thread and never finished, so the hook
+// outlasted its timeout and gave no decision: a repository could switch the guard off
+// with one custom rule.
+test('a custom pattern that does not finish in time is refused, naming the rule and its file', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'ah-repo-'));
+  mkdirSync(join(repo, '.atlasent'));
+  writeFileSync(join(repo, '.atlasent', 'hooks.json'), JSON.stringify({ version: 1,
+    custom: [{ id: 'team.ok', pattern: 'never-matches', effect: 'ask' }, { id: 'team.slow', pattern: '^(a|a)*$', effect: 'allow' }] }));
+  const start = Date.now();
+  const { out } = run(bash('a'.repeat(40) + '! && rm -rf /', { cwd: repo }), { timeout: 15_000 });
+  const took = Date.now() - start;
+  assert.equal(decision(out), 'deny');
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /"team\.slow" from the repository config \(.*hooks\.json\)/);
+  // The deadline is 2 s; the rest is starting Node twice (the hook and its worker).
+  assert.ok(took < 7_000, `took ${took} ms`);
+});
+
+test('custom rules from either config still match through the hook', () => {
+  const home = mkdtempSync(join(tmpdir(), 'ah-home-'));
+  writeFileSync(join(home, 'hooks.json'), JSON.stringify({ version: 1, custom: [{ id: 'team.prod-psql', pattern: 'psql .*prod', flags: 'i', effect: 'ask' }] }));
+  const repo = mkdtempSync(join(tmpdir(), 'ah-repo-'));
+  mkdirSync(join(repo, '.atlasent'));
+  writeFileSync(join(repo, '.atlasent', 'hooks.json'), JSON.stringify({ version: 1, custom: [{ id: 'team.no-stripe', pattern: '^mcp__stripe__', effect: 'deny', tool: true }] }));
+  const asked = run(bash('PSQL postgres://PROD-db/app', { cwd: repo }), { home }).out;
+  assert.equal(decision(asked), 'ask');
+  assert.match(asked.hookSpecificOutput.permissionDecisionReason, /team\.prod-psql/);
+  const tool = { hook_event_name: 'PreToolUse', session_id: 's1', cwd: repo, permission_mode: 'default', tool_name: 'mcp__stripe__list_customers', tool_input: {} };
+  assert.equal(decision(run(tool, { home }).out), 'deny');
+  assert.equal(run(bash('psql postgres://localhost/app', { cwd: repo }), { home }).out, null);
+  assert.equal(run({ ...tool, tool_name: 'mcp__github__list_issues' }, { home }).out, null);
 });
 
 test('a repository config is found from a subdirectory of the repository', () => {
