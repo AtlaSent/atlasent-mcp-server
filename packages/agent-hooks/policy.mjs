@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { RULE_IDS, EFFECTS } from './rules.mjs';
+import { RULES, RULE_IDS, EFFECTS } from './rules.mjs';
 
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const ID = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -51,13 +51,19 @@ export function validatePolicy(p) {
 
 export const DEFAULT_POLICY = Object.freeze({ rules: {}, custom: [], unattended: 'deny', connected: {} });
 
-// User-level config first, project-level second; project settings win per rule, except
-// that a project can never make a rule LESS strict than the user set it. An agent that
-// can write to the repository must not be able to switch the user's protection off.
+// User-level config first, project-level second. A project can only make a rule stricter
+// than it already is: than the user set it or, where the user set nothing, than the rule's
+// built-in effect. An agent that can write to the repository, or a repository someone
+// cloned, must not be able to switch the protection off, so loosening a rule takes the
+// user's own config.
 const RANK = { allow: 0, ask: 1, deny: 2 };
+const BUILT_IN = Object.fromEntries(RULES.map(r => [r.id, r.effect]));
 export function mergePolicies(user, project) {
   const rules = { ...user.rules };
-  for (const [id, e] of Object.entries(project.rules)) if (!(id in rules) || RANK[e] >= RANK[rules[id]]) rules[id] = e;
+  for (const [id, e] of Object.entries(project.rules)) {
+    const current = id in rules ? rules[id] : BUILT_IN[id];
+    if (RANK[e] >= RANK[current]) rules[id] = e;
+  }
   const custom = [...user.custom, ...project.custom.filter(c => !user.custom.some(u => u.id === c.id))];
   const unattended = user.unattended === 'deny' || project.unattended === 'deny' ? 'deny' : 'ask';
   // Which environment's policy governs is the user's choice only: a repository the agent
@@ -92,9 +98,14 @@ function findProjectConfig(cwd, userFile) {
   return null;
 }
 
-// Throws on an unreadable or invalid file: the caller fails closed.
+// Throws on an unreadable or invalid file: the caller fails closed. Each custom rule
+// records which file it came from, so a refusal can name it.
 export function loadPolicy(cwd, env = process.env) {
   const { user, project } = configPaths(cwd, env);
-  const read = f => (f && existsSync(f)) ? validatePolicy(JSON.parse(readFileSync(f, 'utf8'))) : DEFAULT_POLICY;
-  return mergePolicies(read(user), read(project));
+  const read = (f, label) => {
+    if (!f || !existsSync(f)) return DEFAULT_POLICY;
+    const p = validatePolicy(JSON.parse(readFileSync(f, 'utf8')));
+    return { ...p, custom: p.custom.map(c => ({ ...c, source: `${label} (${f})` })) };
+  };
+  return mergePolicies(read(user, 'your config'), read(project, 'the repository config'));
 }

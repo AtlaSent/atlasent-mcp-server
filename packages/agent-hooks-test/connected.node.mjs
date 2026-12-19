@@ -437,10 +437,10 @@ test('credentials in the remote URL are stripped from the repository identity', 
   assert.equal(repoIdentity(cwd), 'https://github.com/acme/app.git');
 });
 
-test('the guard asks before the agent edits its own credentials or pending approvals', () => {
+test('the guard asks before the agent edits its own credentials or pending approvals', async () => {
   const s = setup();
   for (const f of ['credentials.json', 'pending.json']) {
-    const d = evaluate({ host: 'claude-code', input: { tool_name: 'Write', cwd: s.cwd, permission_mode: 'default', tool_input: { file_path: join(s.home, '..', '.atlasent', f), content: '{}' } }, env: s.env });
+    const d = await evaluate({ host: 'claude-code', input: { tool_name: 'Write', cwd: s.cwd, permission_mode: 'default', tool_input: { file_path: join(s.home, '..', '.atlasent', f), content: '{}' } }, env: s.env });
     assert.equal(d.effect, 'ask', f);
   }
 });
@@ -453,7 +453,7 @@ test('no key, nudge not shown: the decision is exactly what the local guard retu
   const s = setup({ key: null }); const rt = fakeRuntime();
   const input = unattended(s.cwd);
   const env = { ...s.env, ATLASENT_HOOKS_NUDGE: 'off' };
-  const local = evaluate({ host: 'claude-code', input, env });
+  const local = await evaluate({ host: 'claude-code', input, env });
   const full = await decide({ host: 'claude-code', input, env, fetchImpl: rt.fetchImpl });
   assert.deepEqual({ effect: full.effect, reason: full.reason, rule: full.rule }, { effect: local.effect, reason: local.reason, rule: local.rule });
   assert.equal(rt.calls.length, 0);
@@ -462,7 +462,7 @@ test('no key, nudge not shown: the decision is exactly what the local guard retu
 test('the nudge is OFF by default until connected mode is staging-proven', async () => {
   const s = setup({ key: null }); const rt = fakeRuntime();
   const input = unattended(s.cwd);
-  const local = evaluate({ host: 'claude-code', input, env: s.env });
+  const local = await evaluate({ host: 'claude-code', input, env: s.env });
   const r = await decide({ host: 'claude-code', input, env: s.env, fetchImpl: rt.fetchImpl });
   assert.equal(r.reason, local.reason, 'no nudge advertising a path that cannot work yet');
 });
@@ -470,7 +470,7 @@ test('the nudge is OFF by default until connected mode is staging-proven', async
 test('no key, nudge switched on: today\'s reason plus exactly one line, once per session, never when attended', async () => {
   const s0 = setup({ key: null }); const s = { ...s0, env: { ...s0.env, ATLASENT_HOOKS_NUDGE: 'on' } }; const rt = fakeRuntime();
   const input = unattended(s.cwd);
-  const local = evaluate({ host: 'claude-code', input, env: s.env });
+  const local = await evaluate({ host: 'claude-code', input, env: s.env });
   const first = await decide({ host: 'claude-code', input, env: s.env, fetchImpl: rt.fetchImpl });
   assert.equal(first.effect, local.effect);
   assert.equal(first.reason, `${local.reason} ${NUDGE}`);
@@ -604,7 +604,7 @@ test('plugin: with every kind of key present, nothing is sent and the local refu
   const r = await decide({ host: 'claude-code', input: unattended(s.cwd), env, fetchImpl: rt.fetchImpl, plugin: true });
   assert.equal(rt.calls.length, 0);
   assert.equal(r.effect, 'deny');
-  assert.equal(r.reason, evaluate({ host: 'claude-code', input: unattended(s.cwd), env }).reason, 'no nudge, no connected text');
+  assert.equal(r.reason, (await evaluate({ host: 'claude-code', input: unattended(s.cwd), env })).reason, 'no nudge, no connected text');
   assert.ok(!/key|connect|AtlaSent API/i.test(r.reason.replace(/^AtlaSent guard: /, '')), r.reason);
   // Positive control: the npm path with the same environment does connect.
   const npm = await run(s, rt, unattended(s.cwd));

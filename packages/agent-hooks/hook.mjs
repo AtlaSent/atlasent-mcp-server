@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { classify, decisionOf } from './rules.mjs';
+import { classify, decisionOf, customMatchInput } from './rules.mjs';
 import { loadPolicy, configPaths, ENVIRONMENT_NAME } from './policy.mjs';
-import { loadCredentials, connectedDecision } from './connected.mjs';
+import { loadCredentials, connectedDecision, TOTAL_BUDGET_MS } from './connected.mjs';
+import { matchCustom, CUSTOM_DEADLINE_MS } from './custom.mjs';
 
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 
@@ -42,8 +43,18 @@ export function audit(record, env = process.env) {
   } catch { /* an audit failure must not turn into an allow; decisions are made before this */ }
 }
 
+// What to say when custom rules could not be checked: name the rule and its file.
+export function customFailure(failed, rules) {
+  const c = rules[failed.index];
+  const which = c ? `Custom rule "${c.id}" from ${c.source ?? 'a config file'}`
+    : `The custom rules from ${[...new Set(rules.map(r => r.source ?? 'a config file'))].join(' and ')}`;
+  const what = failed.why === 'timeout' ? `did not finish matching within ${CUSTOM_DEADLINE_MS / 1000} s` : 'could not be checked';
+  return { effect: 'deny', rule: 'guard.custom-rule-failed',
+    reason: `AtlaSent guard: ${which} ${what}, so the action was blocked (fail-closed). Simplify or remove that pattern.` };
+}
+
 // Core decision. Never throws: any internal failure is a refusal.
-export function evaluate({ host, input, env = process.env, now = () => new Date() }) {
+export async function evaluate({ host, input, env = process.env, now = () => new Date() }) {
   let action; let policy;
   try {
     action = actionFromClaudeCode(input);
@@ -55,7 +66,12 @@ export function evaluate({ host, input, env = process.env, now = () => new Date(
   } catch (e) {
     return { effect: 'deny', reason: `AtlaSent guard configuration is invalid, so every checked action is blocked until it is fixed: ${String(e.message).slice(0, 200)}`, rule: 'guard.invalid-config' };
   }
-  const hits = classify(action, policy);
+  // Custom patterns run on a worker with a deadline (custom.mjs). With no custom rule
+  // that applies, no worker is started.
+  const custom = customMatchInput(action, policy.custom);
+  const matched = await matchCustom(custom.text, custom.rules);
+  if (matched.failed) return customFailure(matched.failed, custom.rules);
+  const hits = classify(action, policy, matched.matched);
   let { effect, rule } = decisionOf(hits);
   if (effect === 'allow') return { effect, reason: null, rule: null };
   const unattended = UNATTENDED_MODES.has(input.permission_mode) || env.ATLASENT_HOOKS_UNATTENDED === '1';
@@ -106,7 +122,8 @@ function nudgeOnce(home, sessionId, env, now) {
 // plugin: installed as the Claude Code plugin, which is local only: no credential is
 // read and nothing is sent (see loadCredentials).
 export async function decide({ host, input, env = process.env, now = () => new Date(), fetchImpl = globalThis.fetch, plugin = false }) {
-  const d = evaluate({ host, input, env, now });
+  const started = Date.now();
+  const d = await evaluate({ host, input, env, now });
   if (!d._unattendedAsk) return d;
   const { rule, policy } = d._unattendedAsk;
   const home = dirname(configPaths(null, env).user);
@@ -136,7 +153,9 @@ export async function decide({ host, input, env = process.env, now = () => new D
   }
   let r;
   try {
-    r = await connectedDecision({ input, rule, config, creds, home, fetchImpl, now });
+    // The budget counts from the start of the hook, so time spent on custom rules comes
+    // out of it rather than pushing the hook past its timeout.
+    r = await connectedDecision({ input, rule, config, creds, home, fetchImpl, now, budgetMs: TOTAL_BUDGET_MS - (Date.now() - started) });
   } catch (e) {
     r = { effect: 'deny', outcome: 'error', reason: `${d.reason} Connected approval failed (${String(e?.message ?? e).slice(0, 120)}).` };
   }
