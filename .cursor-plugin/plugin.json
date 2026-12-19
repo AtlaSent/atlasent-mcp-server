@@ -1,0 +1,18 @@
+{
+  "name": "atlasent",
+  "displayName": "AtlaSent",
+  "version": "0.1.0",
+  "description": "Explore authorization decisions for agent actions in a local, unsigned demo. No account required. The demo does not enforce policy.",
+  "author": {
+    "name": "AtlaSent Systems, Inc."
+  },
+  "homepage": "https://www.atlasent.io/developers",
+  "repository": "https://github.com/AtlaSent/atlasent-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "authorization",
+    "approval"
+  ],
+  "mcpServers": "./examples/cursor_mcp.json"
+}
