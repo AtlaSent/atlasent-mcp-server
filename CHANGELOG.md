@@ -655,6 +655,29 @@ stable and will not change without a major version bump.
     `cancel_and_send`, `undo_send_and_forward`). A sharing name that joins
     actions shares when it has a sharing verb and something shared in any order
     (`list_permissions_and_add`, `get_access_or_grant`).
+- 0.2.13: closes three ways a repository or an agent could get past the guard.
+  - A project's `.atlasent/hooks.json` can no longer loosen a rule. A project
+    setting applies only when it is at least as strict as the rule's current
+    effect, so a cloned repository can't ship
+    `{"rules": {"sql.destructive": "allow"}}` and turn the guard off.
+  - Writes to databases not written with SQL now ask, as `mcp.db-write`:
+    MongoDB `update-many` and `insert-many`, Redis `set`, DynamoDB `put_item`,
+    Firestore `update_document`, and a MongoDB `$out` or `$merge`
+    aggregation. The SQL read check also catches `http(...)`,
+    `load_file(...)` and `pg_try_advisory_lock(...)`. `sql.weaken-controls`
+    and `sql.destructive` are also tried with comments and quotes removed,
+    which catches `TO "anon"`, `ALTER/**/TABLE`,
+    `set_config('session_replication_role', 'replica', ...)`, a role later
+    in a `GRANT` list and `TO GROUP public`. A `CREATE`/`ALTER POLICY` whose
+    condition is plainly always true asks. A `{ text, values }` query object
+    and nested query lists are read. The slow SQL patterns now run in linear
+    time: 100 KB went from over a minute to about 0.3 s.
+  - Custom rule patterns run on a worker that is stopped after 2 s, so a
+    pattern such as `^(a|a)*$` can no longer run the hook past its timeout,
+    which would let the action through. A stopped, crashed or malformed worker
+    refuses the action and names the rule and its file. With no custom rules
+    no worker starts.
+  - Still local only: no new dependencies, nothing is sent to the network.
 
 ### `@atlasent/mcp-gate` — Unreleased
 
