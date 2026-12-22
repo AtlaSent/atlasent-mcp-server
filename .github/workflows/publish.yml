@@ -13,14 +13,14 @@ jobs:
       contents: read
       id-token: write   # cosign keyless OIDC
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Before anything else: refuse unless the dispatcher (and anyone
       # re-running this attempt) is on .github/production-dispatchers.json.
       - name: Production dispatcher must be on the allowlist
         uses: ./.github/actions/production-dispatcher-check
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -60,7 +60,7 @@ jobs:
       #      directly at the runtime project's Supabase URL, matching every
       #      other gate wired this audit.
       - name: AtlaSent release gate
-        uses: AtlaSent/atlasent-action@v1
+        uses: AtlaSent/atlasent-action@dffbc7571e427653efd4996026d3f5dac693ccf1 # v1.12.0
         env:
           ATLASENT_API_KEY: ${{ secrets.ATLASENT_API_KEY }}
         with:
@@ -71,7 +71,7 @@ jobs:
           context: '{"ref": "${{ github.ref }}", "repo": "${{ github.repository }}"}'
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
         with:
           cosign-release: 'v2.4.1'
 
@@ -104,7 +104,7 @@ jobs:
         run: npm publish --access public
 
       - name: Upload cosign bundle artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cosign-bundle
           path: "*.bundle"

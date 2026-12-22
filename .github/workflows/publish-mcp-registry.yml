@@ -30,7 +30,7 @@ jobs:
       pull-requests: read
       statuses: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Before anything else: refuse unless the dispatcher (and anyone
       # re-running this attempt) is on .github/production-dispatchers.json.
@@ -52,7 +52,7 @@ jobs:
       # public registry), just a second registry.
       - name: AtlaSent publish gate
         id: atlasent_gate
-        uses: AtlaSent/atlasent-action@v1
+        uses: AtlaSent/atlasent-action@dffbc7571e427653efd4996026d3f5dac693ccf1 # v1.12.0
         env:
           ATLASENT_API_KEY: ${{ secrets.ATLASENT_API_KEY }}
         with:
