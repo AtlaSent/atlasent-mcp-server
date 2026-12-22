@@ -58,14 +58,14 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing (OIDC) — no stored NPM_TOKEN
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Before anything else: refuse unless the dispatcher (and anyone
       # re-running this attempt) is on .github/production-dispatchers.json.
       - name: Production dispatcher must be on the allowlist
         uses: ./.github/actions/production-dispatcher-check
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -85,7 +85,7 @@ jobs:
       # Fail-closed: if the permit is not verified, nothing publishes.
       # See the header for why this denies until a template is seeded.
       - name: AtlaSent release gate
-        uses: AtlaSent/atlasent-action@v1
+        uses: AtlaSent/atlasent-action@dffbc7571e427653efd4996026d3f5dac693ccf1 # v1.12.0
         env:
           ATLASENT_API_KEY: ${{ secrets.ATLASENT_API_KEY }}
         with:
