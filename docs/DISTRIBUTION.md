@@ -13,36 +13,33 @@ here.
 
 ## Status
 
+2026-12-19 update covers editor setup, Claude submission history, the official registry and Smithery. Other rows retain their earlier evidence dates.
+
 | Surface | Listing | Published version | Owner / claimed | Repo prerequisites | Remaining human action | Evidence (2026-09-28) |
 |---|---|---|---|---|---|---|
 | **npm** `@atlasent/mcp-server` | [npmjs.com/package/@atlasent/mcp-server](https://www.npmjs.com/package/@atlasent/mcp-server) | **2.16.0** (`latest`) | Atlasent org, trusted publishing (OIDC) | `publish.yml`, tag `v*`, `package.release` gate | None | `registry.npmjs.org/@atlasent%2fmcp-server` → `dist-tags.latest = 2.16.0` |
 | **npm** `@atlasent/mcp-gate` | [npmjs.com/package/@atlasent/mcp-gate](https://www.npmjs.com/package/@atlasent/mcp-gate) | **0.1.0** (`latest`) | Atlasent org | `publish-gate.yml`, tag `gate-v*` | Next release ships Apache-2.0; 0.1.0 on npm still says MIT and cannot be changed | registry API, `license: MIT` on 0.0.1 and 0.1.0 |
 | **npm** `@atlasent/agent-hooks` | not published | — | — | package ready (Apache-2.0, LICENSE, NOTICE) | Seed a `package.release` template for it in the live bundle (production write), then add a gated tag workflow | registry API → 404 |
-| **Official MCP Registry** | `io.github.AtlaSent/mcp-server` on [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers/io.github.AtlaSent%2Fmcp-server/versions) from 2.17.2. The old `io.github.Atlasent/mcp-server` entry is frozen at 2.16.0 | 2.17.2 once published | AtlaSent GitHub org (namespace `io.github.AtlaSent`; the registry compares case-sensitively, modelcontextprotocol/registry#689) | `server.json` `name` = `package.json` `mcpName` (pinned by `distribution.test.ts`); `publish-mcp-registry.yml` runs after each npm publish | Ask the registry maintainers to mark the frozen `io.github.Atlasent/mcp-server` entry deprecated (see below) | 2026-10-11: `io.github.AtlaSent/mcp-server` 2.18.0 is `isLatest`, matching npm, so the 2026-10-05 `403` is resolved. But `?search=atlasent` also returns `io.github.Atlasent/mcp-server` 2.16.0 with `isLatest: true`: two current-looking entries for one product |
-| **Claude Code plugin** (own marketplace) | `/plugin marketplace add AtlaSent/atlasent-mcp-server` then `/plugin install atlasent-guard@atlasent` | plugin **0.2.5** (on merge) | this repo | `.claude-plugin/marketplace.json`; `claude plugin validate --strict` passes for plugin and marketplace | None | local `claude plugin validate --strict`, both pass |
-| **Claude plugin directory** (Anthropic, public) | not submitted | — | — | Ready: license, README ≥40 words, `plugin.json` description/author/version, no binaries/lockfile/`.npmrc`, hook path uses `${CLAUDE_PLUGIN_ROOT}`. Network: none. The plugin (0.2.5+) is local only: it has no `userConfig`, reads no credential and never calls the API (its hook command passes `--plugin`). Connected mode is npm-CLI only and not usable yet, see `docs/HOOK_HITL_APPROVAL.md`. Tests live outside the plugin folder (the portal blocked the redaction fixtures as secrets); `.claude-plugin/icon.svg` supplies the icon. Expect one **reviewer hold**, not a block: the hook runs a `.mjs` file from a subfolder plugin | Submit at `claude.ai/directory/manage` (paid plan, GitHub connected with push access) | [pre-submission checklist](https://claude.com/docs/plugins/pre-submission-checklist) walked item by item |
+| **Official MCP Registry** | `io.github.AtlaSent/mcp-server` on [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers/io.github.AtlaSent%2Fmcp-server/versions) from 2.17.2. The old `io.github.Atlasent/mcp-server` entry is frozen at 2.16.0 | 2.21.0 on 2026-12-19 | AtlaSent GitHub org (namespace `io.github.AtlaSent`; the registry compares case-sensitively, modelcontextprotocol/registry#689) | `server.json` `name` = `package.json` `mcpName` (pinned by `distribution.test.ts`); `publish-mcp-registry.yml` runs after each npm publish | Ask the registry maintainers to mark the frozen `io.github.Atlasent/mcp-server` entry deprecated (see below) | 2026-10-11: `io.github.AtlaSent/mcp-server` 2.18.0 is `isLatest`, matching npm, so the 2026-10-05 `403` is resolved. But `?search=atlasent` also returns `io.github.Atlasent/mcp-server` 2.16.0 with `isLatest: true`: two current-looking entries for one product |
+| **Claude Code plugin** (own marketplace) | `/plugin marketplace add AtlaSent/atlasent-mcp-server` then `/plugin install atlasent-guard@atlasent` | See the current plugin manifest | this repo | `.claude-plugin/marketplace.json`; `claude plugin validate --strict` passes for plugin and marketplace | None | local `claude plugin validate --strict`, both pass |
+| **Claude plugin directory** | Submitted | 0.2.6 approval recorded, live version unverified | Original submitter | packages/agent-hooks | Check the existing [submission](https://claude.ai/directory/manage) before updating | [PR 218](https://github.com/AtlaSent/atlasent-mcp-server/pull/218) |
 | **`claude-plugins-official`** (Anthropic's own marketplace) | not listed | — | — | — | Only via an Anthropic partner contact; no public submission route | Claude Code docs, plugins/publish |
 | **Claude connector directory** (remote MCP) | not applicable | — | — | Needs a hosted remote MCP URL; this server is stdio (streamable HTTP is self-host only) | None until AtlaSent hosts a remote MCP endpoint | [submit docs](https://claude.com/docs/plugins/submit) |
 | **Glama** | [glama.ai/mcp/servers/@Atlasent/atlasent-mcp-server](https://glama.ai/mcp/servers/@Atlasent/atlasent-mcp-server) | Not stated on the page (its npm badge is a live shields.io image). README snapshot sits between 2026-09-26 and 2026-09-27 20:39Z commits on `main` | **Claimed**: "Server maintainers are verified by Glama", maintainer `bettyc925` (from `glama.json`) | `glama.json`, `Dockerfile` (CI `docker-smoke`) | None required; Glama re-indexes from GitHub. To force it, use the listing's own re-index/refresh control while signed in as `bettyc925` | Page shows 45 tools. `main` registered 44 when checked and 45 after #191 merged (2026-09-28); Glama's README snapshot predates #191, so its 45 was not the evidence-gap tool, and the page does not say which tools it counted |
-| **Smithery** | not listed | — | — | `smithery.yaml` fixed (config was top-level, ignored); **current path is an MCPB bundle**: `npm run build && npm run bundle` → `atlasent-mcp-server-<version>.mcpb`, validated in CI (artifact `mcpb-bundle`) | Sign in at smithery.ai and publish the bundle under the Atlasent namespace (steps below) | `registry.smithery.ai/servers/@Atlasent/atlasent-mcp-server` → 404; search "atlasent" → no AtlaSent entry |
+| **Smithery** | Unverified | — | Curated | Existing bundle is for local use | Do not use the retired upload flow | [October 31 service change](https://www.smithery.ai/future) |
+| **Cursor and VS Code** | README install links | MCP server via npm | Editor users | Cursor manifest reuses examples/cursor_mcp.json | Check [Cursor publisher](https://cursor.com/marketplace/publish) before applying. Native marketplace status unknown. | Local demo only, see editor checks below |
 | **GitHub MCP Registry** (github.com/mcp, VS Code gallery) | not listed | — | — | Curated by GitHub from the official registry | None available to us; watch for inclusion | 2026-10-11: `api.mcp.github.com/v0.1/servers?search=atlasent` → still 0 results |
 | **Docker MCP Catalog** (Docker Desktop MCP Toolkit) | not listed | — | — | `Dockerfile` exists and passes `docker-smoke`; draft entry in `distribution/docker-mcp-registry/server.yaml` | Open the PR to `docker/mcp-registry` (steps below) | 2026-10-11: `servers/atlasent/server.yaml` → 404 |
 | **PulseMCP, mcp.so, cursor.directory** | not verified | — | — | These mostly ingest from the official registry | Check by hand in a browser | PulseMCP's public API is sunset, mcp.so renders client-side, cursor.directory rate-limited the check |
 
-## Smithery: publishing the bundle
+## Editor checks before publishing
 
-1. Download the `mcpb-bundle` artifact from the latest green CI run on `main`,
-   or build it: `npm ci && npm run build && npm run bundle`.
-2. Sign in at [smithery.ai](https://smithery.ai) with the account that should
-   own the Atlasent namespace, then go to [smithery.ai/new](https://smithery.ai/new),
-   choose **Local (MCPB bundle)** and upload `atlasent-mcp-server-<version>.mcpb`.
-   CLI equivalent: `npx @smithery/cli mcp publish ./atlasent-mcp-server-<version>.mcpb -n <namespace>/mcp-server`.
-3. Open the server's **Settings → Verification** to complete vendor verification.
-4. Verify publicly: `curl https://registry.smithery.ai/servers/<namespace>/mcp-server`
-   returns the server, then update this table.
-
-Each later version needs a new bundle upload; nothing publishes to Smithery
-automatically.
+Check the publisher account and any pending requests first. In a clean test profile,
+enable only one installation of `atlasent`. Check the command and resolved package.
+Ask the editor to use only `atlasent_lookup_action` with slug `production.deploy`
+and report the result without deploying or modifying files. Confirm exactly one
+server connects and the lookup works without credentials. This is a local demo.
+Record the tested revision and submission receipt before any follow-up.
 
 ## Docker MCP Catalog: opening the PR
 
@@ -70,7 +67,7 @@ copy the registry can show two AtlaSent servers, one of them stale. Retiring
 it needs a publisher authenticated for the old namespace, which the GitHub
 OIDC login no longer provides (that is what the 2026-10-05 `403` was). Ask the
 registry maintainers to mark it deprecated, citing
-modelcontextprotocol/registry#689.
+[the existing registry audit](https://github.com/modelcontextprotocol/registry/issues/1805#issuecomment-6999344871). Preserve the capital-S listing and historical versions.
 
 ## Keeping the metadata thin and consistent
 
