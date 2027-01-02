@@ -25,7 +25,7 @@ To use the MCP server in Claude, Cursor or another host, follow the [host config
 
 **Free, no account:** paste your MCP server's tool list into [AI Permission Check](https://www.atlasent.io/ai-permission-check?utm_source=mcp&utm_medium=readme) to see which tools could change real systems and who should approve them. It runs in your browser.
 
-To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Open Source / Community plan, and local blocking never requires payment. A free API key adds hosted decisions and signed receipts within a monthly allowance; shared policies and hosted approvals for a team are in Team Cloud. See [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme) for what each plan includes and costs.
+To actually block on your own machine without an account, use [MCP Gate](./packages/mcp-gate) or the [Claude Code agent guard](./packages/agent-hooks). Both are part of the free Open Source / Community plan, and local blocking never requires payment. An activated workspace can add hosted decisions and signed receipts within its plan limits; shared policies and hosted approvals for a team are in Team Cloud. See [AtlaSent plans](https://www.atlasent.io/pricing?utm_source=mcp&utm_medium=readme) for what each plan includes and costs.
 
 ## From a local control to organizational authority
 
@@ -84,13 +84,13 @@ Action proposed
 
 ## From discovery to organizational protection
 
-Use the [free toolkit](https://www.atlasent.io/free-tools?utm_source=mcp&utm_medium=readme) to explore the action and approval surfaces before connecting an agent. Start with a harmless local demonstration, then [create an organization workspace](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme) to configure the remote authorization path.
+Use the [free toolkit](https://www.atlasent.io/free-tools?utm_source=mcp&utm_medium=readme) to explore the action and approval surfaces before connecting an agent. Start with a harmless local demonstration, then [request a hosted workspace](https://www.atlasent.io/contact?utm_source=mcp&utm_medium=readme) to configure the remote authorization path.
 
 The Console is the team's operating surface; the MCP packages connect tools to it rather than creating a second organizational workspace.
 
 1. Create or join your organization's workspace using its authorized sign-in method.
 2. Select one consequential tool call, actor, target and material arguments in a non-production environment.
-3. Configure and review the applicable action and organizational policy in the Console. A free API key supplies advisory decisions and receipts; signed single-use permits require an activated protected action on an eligible plan or design-partner engagement.
+3. Configure and review the applicable action and organizational policy in the Console. An advisory key supplies decisions and receipts; signed single-use permits require an activated protected action on an eligible plan or design-partner engagement.
 4. Follow the [remote configuration instructions](#local-vs-remote-mode) using a dedicated scoped credential stored outside prompts and source control.
 5. For an activated protected path, demonstrate refusal, a hold when policy requires review, and one exact permitted effect. Verify at the execution boundary and independently check the native result where the integration supplies one.
 6. Inspect the available decision, approval and execution evidence in the Console. Record alternate paths and coverage gaps before expanding scope.
@@ -533,8 +533,7 @@ Keep these statements distinct:
 
 ### Get an API key
 
-1. Create a free account at
-   **[console.atlasent.io/auth/sign-up](https://console.atlasent.io/auth/sign-up?utm_source=mcp&utm_medium=readme)**.
+1. **[Request hosted workspace access](https://www.atlasent.io/contact?utm_source=mcp&utm_medium=readme)**.
 2. Choose **Connect an AI agent** (also under **Settings → API Keys**). Name the
    agent, pick your app (Claude Code, Claude Desktop, Cursor, Windsurf, …) and
    the console gives you a key plus the exact command or JSON to paste.
